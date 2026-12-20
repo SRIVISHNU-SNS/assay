@@ -1,7 +1,7 @@
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="logo-fullmark-reverse.svg">
-    <img src="logo-fullmark.svg" alt="Assay" width="220">
+    <source media="(prefers-color-scheme: dark)" srcset="assay-fullmark-reverse.svg">
+    <img src="assay-fullmark.svg" alt="Assay" width="220">
   </picture>
 </p>
 
@@ -27,14 +27,14 @@ the dot sits on the same baseline as the letters.
 
 | File | Use |
 |---|---|
-| `logo-fullmark.svg` / `logo-fullmark-reverse.svg` | Mark and wordmark in wine or bone, for light or dark and photographic backgrounds. |
-| `logo-mark.svg` / `logo-mark-reverse.svg` | The bracket-and-dot mark on its own, on a 64-unit grid. |
-| `logo-wordmark.svg` / `logo-wordmark-reverse.svg` | The outlined wordmark on its own. |
+| `assay-fullmark.svg` / `assay-fullmark-reverse.svg` | Mark and wordmark in wine or bone, for light or dark and photographic backgrounds. |
+| `assay-mark.svg` / `assay-mark-reverse.svg` | The bracket-and-dot mark on its own, on a 64-unit grid. |
+| `assay-wordmark.svg` / `assay-wordmark-reverse.svg` | The outlined wordmark on its own. |
 | `favicon.svg` | Bone mark on a sharp wine plate, for 16 to 32 px. |
 | `avatar.svg` / `avatar.png` | 512-unit plate and a 1024 px PNG for GitHub profiles, organizations, and listings. |
 | `brand-sheet.jpg` | 1600 x 1040 reference sheet: lockups, sizes, type, and palette. |
 | `halftone.jpg` | Source halftone field, 2000 x 1125, supplied for the project. |
-| `banner.jpg` | 1600 x 900 README banner: reverse fullmark on the halftone field. |
+| `readme-banner.jpg` | 1600 x 900 README banner: reverse fullmark on the halftone field. |
 | `social-preview.jpg` | 1200 x 630 social preview: reverse fullmark, a short rule, and the tagline. |
 
 The mark is built on a 64-unit grid: brackets inset 14, arm 11, stroke 7.5,
@@ -75,8 +75,8 @@ Both are outlined in every SVG, so the font files are not redistributed here.
 
 ## Usage
 
-- On light backgrounds use `logo-fullmark.svg`, `logo-mark.svg`, or
-  `logo-wordmark.svg`. On dark or photographic backgrounds use the `-reverse`
+- On light backgrounds use `assay-fullmark.svg`, `assay-mark.svg`, or
+  `assay-wordmark.svg`. On dark or photographic backgrounds use the `-reverse`
   files. Use the plate files for favicons, avatars, and app icons, not the
   bare mark on a colored field.
 - Keep clear space around the mark of at least a quarter of its width, and do

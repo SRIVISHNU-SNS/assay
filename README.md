@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/brand/banner.jpg" alt="Assay" width="820">
+  <img src="assets/brand/readme-banner.jpg" alt="Assay" width="820">
 </p>
 
 <p align="center">
@@ -304,7 +304,7 @@ If you use Assay in research, cite it with the metadata in `CITATION.cff`. Relea
 
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="assets/brand/logo-fullmark-reverse.svg">
-    <img src="assets/brand/logo-fullmark.svg" alt="Assay" width="200">
+    <source media="(prefers-color-scheme: dark)" srcset="assets/brand/assay-fullmark-reverse.svg">
+    <img src="assets/brand/assay-fullmark.svg" alt="Assay" width="200">
   </picture>
 </p>
