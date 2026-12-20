@@ -1,0 +1,26 @@
+cff-version: 1.2.0
+message: "If you use Assay in your research or training pipeline, please cite it as below."
+title: "Assay: risk certificates for machine-verified training data"
+abstract: >-
+  Assay is a Python library and command line tool for estimating and
+  certifying the error rate of machine-verified training data. It draws
+  blinded stratified gold audits, resolves rater sheets, computes exact
+  one-sided hypergeometric bounds with simultaneous coverage, selects
+  retained strata under a risk budget, and writes certificates that can be
+  recomputed from the corpus and the labels.
+type: software
+authors:
+  - name: "SRI VISHNU"
+version: 0.1.0
+date-released: 2026-12-20
+license: Apache-2.0
+repository-code: "https://github.com/SRIVISHNU-SNS/assay"
+url: "https://github.com/SRIVISHNU-SNS/assay"
+keywords:
+  - llm
+  - data curation
+  - verifiers
+  - rejection sampling
+  - post-training
+  - confidence bounds
+  - reproducibility

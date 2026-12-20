@@ -1,0 +1,92 @@
+"""Assay: risk certificates for machine-verified training data."""
+
+from assay._version import __version__
+from assay.audit import (
+    AuditError,
+    Design,
+    IngestResult,
+    allocate,
+    allocate_capped,
+    design_audit,
+    ingest_labels,
+    labels_digest,
+    load_labels,
+    write_design,
+    write_labels,
+)
+from assay.certificate import (
+    CERT_SCHEMA,
+    RunResult,
+    Verification,
+    certificate_markdown,
+    keep_digest,
+    keep_frame,
+    run_oneshot,
+    run_twostage,
+    verify_certificate,
+    write_certificate,
+)
+from assay.certify import AuditCounts, audit_counts, choose_rule, plugin_scores, simultaneous_bounds
+from assay.corpus import (
+    Corpus,
+    CorpusError,
+    build_corpus,
+    load_corpus,
+    load_traces,
+    stratum_dict,
+    stratum_label,
+)
+from assay.plan import plan_audit, plan_markdown
+from assay.report import build_report
+from assay.stats import (
+    cohen_kappa,
+    cp_lower,
+    cp_upper,
+    hypergeom_upper,
+    jeffreys_rate,
+)
+
+__all__ = [
+    "__version__",
+    "AuditCounts",
+    "AuditError",
+    "CERT_SCHEMA",
+    "Corpus",
+    "CorpusError",
+    "Design",
+    "IngestResult",
+    "RunResult",
+    "Verification",
+    "allocate",
+    "allocate_capped",
+    "audit_counts",
+    "build_corpus",
+    "build_report",
+    "certificate_markdown",
+    "choose_rule",
+    "cohen_kappa",
+    "cp_lower",
+    "cp_upper",
+    "design_audit",
+    "hypergeom_upper",
+    "ingest_labels",
+    "jeffreys_rate",
+    "keep_digest",
+    "keep_frame",
+    "labels_digest",
+    "load_corpus",
+    "load_labels",
+    "load_traces",
+    "plan_audit",
+    "plan_markdown",
+    "plugin_scores",
+    "run_oneshot",
+    "run_twostage",
+    "simultaneous_bounds",
+    "stratum_dict",
+    "stratum_label",
+    "verify_certificate",
+    "write_certificate",
+    "write_design",
+    "write_labels",
+]

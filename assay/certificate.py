@@ -1,0 +1,803 @@
+"""Certificates: building, writing, and independent verification.
+
+A certificate is a JSON record of a curation decision. For the certified
+methods it carries a one-sided guarantee about the retained pool: with
+probability at least 1 - delta, the share of wrong traces among the traces
+kept is at most the stated upper bound. `verify_certificate` recomputes the
+whole thing from the corpus and the labels, so a reader does not have to
+trust the party that produced the certificate.
+
+What the guarantee assumes
+--------------------------
+The gold labels attached to audited traces are correct, and the labels were
+collected on a probability sample of each stratum's accepted traces (the
+sample `assay design` draws is a simple random sample without replacement).
+Bounds invert the hypergeometric law of that sample exactly, so no large
+stratum or asymptotic approximation is involved. The corpus, the verifier
+verdicts, and the gold status of every trace are treated as fixed; the
+probability is over the audit sample and the randomized rule. Labels from a
+convenience sample, or labels with errors, void the guarantee.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+
+from assay._version import __version__
+from assay.audit import AuditError, labels_digest
+from assay.certify import (
+    RULES,
+    AuditCounts,
+    audit_counts,
+    choose_rule,
+    plugin_scores,
+    simultaneous_bounds,
+)
+from assay.corpus import Corpus, StratumKey, stratum_dict, stratum_label
+from assay.format import pct, table
+from assay.stats import hypergeom_upper, jeffreys_rate, weighted_mean
+
+CERT_SCHEMA = "assay.certificate/v1"
+METHODS = ("oneshot_cp", "plugin", "twostage_cp")
+
+
+def _now() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+def _corpus_block(corpus: Corpus) -> dict:
+    return {
+        "digest": corpus.digest,
+        "n_prompts": corpus.n_prompts,
+        "n_traces": corpus.n_traces,
+        "n_accepted": corpus.n_accepted,
+        "strata_by": (["group"] if corpus.has_group else []) + ["K", "S"],
+    }
+
+
+def _strata_block(counts: AuditCounts, upper=None, alpha=None, extra=None) -> list[dict]:
+    rows = []
+    for i, key in enumerate(counts.keys):
+        n_i = int(counts.n[i])
+        x_i = int(counts.x[i])
+        row = {
+            "key": stratum_dict(key),
+            "stratum": stratum_label(key),
+            "weight": int(round(float(counts.weights[i]))),
+            "n_prompts": int(counts.n_prompts[i]),
+            "n_audited": n_i,
+            "n_wrong": x_i,
+            "wrong_rate": (x_i / n_i) if n_i > 0 else None,
+        }
+        if upper is not None:
+            row["upper_bound"] = float(upper[i])
+        if alpha is not None:
+            row["alpha"] = float(alpha[i])
+        if extra is not None:
+            row.update(extra(i))
+        rows.append(row)
+    return rows
+
+
+def keep_frame(corpus: Corpus, retained_keys: list[StratumKey]) -> pd.DataFrame:
+    """One row per accepted trace with keep = 1 for retained strata."""
+    keys = set(retained_keys)
+    acc = corpus.accepted
+    if corpus.has_group:
+        trace_keys = list(zip(acc["group"], acc["K"].astype(int), acc["S"].astype(int)))
+    else:
+        trace_keys = [(None, int(k), int(s)) for k, s in zip(acc["K"], acc["S"])]
+    out = pd.DataFrame(
+        {
+            "trace_id": acc["trace_id"].astype(str).to_numpy(),
+            "keep": [1 if key in keys else 0 for key in trace_keys],
+        }
+    )
+    return out.sort_values("trace_id").reset_index(drop=True)
+
+
+def keep_digest(kept_ids) -> str:
+    """SHA-256 over the sorted retained trace ids, one per line."""
+    h = hashlib.sha256()
+    for tid in sorted(str(x) for x in kept_ids):
+        h.update((tid + "\n").encode("utf-8"))
+    return "sha256:" + h.hexdigest()
+
+
+def _keep_and_digest(corpus: Corpus, retained_keys: list[StratumKey]) -> tuple[pd.DataFrame, str]:
+    keep = keep_frame(corpus, retained_keys)
+    kept = keep.loc[keep["keep"] == 1, "trace_id"]
+    return keep, keep_digest(kept)
+
+
+def _empty_decision() -> dict:
+    return {
+        "rule": None,
+        "retained_strata": [],
+        "retained_names": [],
+        "n_retained": 0,
+        "fraction_retained": 0.0,
+        "estimated_risk": None,
+        "risk_upper_bound": None,
+        "keep_digest": None,
+    }
+
+
+def _decision_block(counts, choice, est_scores, bound, *, keep_digest_value) -> dict:
+    if choice["chosen"] is None:
+        return _empty_decision()
+    mask = choice["mask"]
+    retained = [counts.keys[i] for i in np.flatnonzero(mask)]
+    weight = float(counts.weights[mask].sum())
+    total = float(counts.weights.sum())
+    estimated = weighted_mean(est_scores[mask], counts.weights[mask])
+    return {
+        "rule": choice["rule"],
+        "retained_strata": [stratum_dict(k) for k in retained],
+        "retained_names": [stratum_label(k) for k in retained],
+        "n_retained": int(round(weight)),
+        "fraction_retained": weight / total,
+        "estimated_risk": float(estimated),
+        "risk_upper_bound": None if bound is None else float(bound),
+        "keep_digest": keep_digest_value,
+    }
+
+
+def _labels_block(labels: pd.DataFrame) -> dict:
+    return {"labels_digest": labels_digest(labels), "n_labels": int(len(labels))}
+
+
+def _check_budget_delta(budget: float, delta: float) -> None:
+    if not 0.0 < budget < 1.0:
+        raise ValueError(f"budget must lie in (0, 1), got {budget}")
+    if not 0.0 < delta < 1.0:
+        raise ValueError(f"delta must lie in (0, 1), got {delta}")
+
+
+def run_oneshot(
+    corpus: Corpus,
+    labels: pd.DataFrame,
+    *,
+    budget: float,
+    delta: float,
+    rule: str = "threshold",
+    simultaneous: str = "bonferroni",
+    method: str = "certified",
+) -> RunResult:
+    """One audit, then either a certified rule or a plugin rule.
+
+    certified: simultaneous one-sided exact bounds at level delta over every
+        stratum (each inverting the hypergeometric law of the stratum's
+        simple random sample), then the largest rule candidate whose weighted
+        upper bound fits the budget.
+    plugin: the same rule selection on Jeffreys point estimates, with no
+        guarantee.
+    """
+    if method not in ("certified", "plugin"):
+        raise ValueError("method must be 'certified' or 'plugin'")
+    if rule not in RULES:
+        raise ValueError(f"rule must be one of {RULES}")
+    _check_budget_delta(budget, delta)
+
+    counts = audit_counts(corpus, labels)
+    estimates = plugin_scores(counts)
+    warnings: list[str] = []
+
+    if method == "certified":
+        upper, alpha = simultaneous_bounds(counts, delta, simultaneous)
+        choice = choose_rule(counts, upper, budget, rule)
+        strata = _strata_block(counts, upper=upper, alpha=alpha)
+        warnings.extend(_warnings_for_audit(counts, choice, method="certified"))
+        guarantee = None
+        if choice["chosen"] is None:
+            bound = None
+            certified = False
+            keep, keep_hash = None, None
+        else:
+            bound = float(choice["risk_score"])
+            certified = bool(bound <= budget + 1e-12)
+            kept_keys = [counts.keys[i] for i in np.flatnonzero(choice["mask"])]
+            keep, keep_hash = _keep_and_digest(corpus, kept_keys)
+            if certified:
+                guarantee = {
+                    "confidence": 1.0 - delta,
+                    "budget": budget,
+                    "risk_bound": bound,
+                    "scope": "realized retained pool, given this corpus and the audit labels",
+                    "statement": (
+                        f"With probability at least {1.0 - delta:.2f}, at most {pct(bound, 2)} of the "
+                        f"retained traces are wrong (the budget was {pct(budget, 2)}). The guarantee "
+                        "covers the pool actually kept from this corpus. It rests on two assumptions: "
+                        "the audit labels are correct gold labels, and they were collected on a "
+                        "probability sample of each stratum (as `assay design` draws) independently of "
+                        "the verifier's verdict."
+                    ),
+                }
+        decision = _decision_block(counts, choice, estimates, bound, keep_digest_value=keep_hash)
+        cert_method = "oneshot_cp"
+        parameters = {
+            "budget": budget,
+            "delta": delta,
+            "rule": rule,
+            "simultaneous": simultaneous,
+        }
+        pilot_block = None
+    else:
+        choice = choose_rule(counts, estimates, budget, rule)
+        strata = _strata_block(counts)
+        warnings.extend(_warnings_for_audit(counts, choice, method="plugin"))
+        if choice["chosen"] is None:
+            keep, keep_hash = None, None
+        else:
+            kept_keys = [counts.keys[i] for i in np.flatnonzero(choice["mask"])]
+            keep, keep_hash = _keep_and_digest(corpus, kept_keys)
+        decision = _decision_block(counts, choice, estimates, None, keep_digest_value=keep_hash)
+        certified = None
+        guarantee = None
+        cert_method = "plugin"
+        parameters = {"budget": budget, "delta": delta, "rule": rule, "simultaneous": None}
+        pilot_block = None
+
+    cert = {
+        "schema": CERT_SCHEMA,
+        "assay_version": __version__,
+        "created_at": _now(),
+        "method": cert_method,
+        "certified": certified,
+        "corpus": _corpus_block(corpus),
+        "parameters": parameters,
+        "audit": _labels_block(labels),
+        "strata": strata,
+        "pilot": pilot_block,
+        "decision": decision,
+        "guarantee": guarantee,
+        "warnings": warnings,
+    }
+    return RunResult(certificate=cert, keep=keep, counts=counts, choice=choice)
+
+
+def _warnings_for_audit(counts: AuditCounts, choice: dict, method: str) -> list[str]:
+    warnings = []
+    unlabelled = int((counts.n == 0).sum())
+    if unlabelled:
+        warnings.append(
+            f"{unlabelled} of {counts.m} strata received no audit labels. Their upper bound is 1.0, "
+            "so they are not retained unless their share of the corpus is below the budget."
+        )
+    thin = [stratum_label(counts.keys[i]) for i in range(counts.m) if 0 < counts.n[i] < 10]
+    if thin:
+        warnings.append("Fewer than 10 labels in: " + ", ".join(thin) + ". Bounds there will be wide.")
+    if choice["retained_weight"] == 0:
+        warnings.append(
+            "No candidate rule met the budget. Nothing is retained; audit more traces or raise the budget."
+        )
+    if method == "plugin":
+        warnings.append(
+            "Plugin selection uses point estimates only. The probability that the true risk of the "
+            "retained pool exceeds the budget is not controlled."
+        )
+    return warnings
+
+
+def run_twostage(
+    corpus: Corpus,
+    pilot_labels: pd.DataFrame,
+    cert_labels: pd.DataFrame,
+    *,
+    budget: float,
+    delta: float,
+    rule: str = "threshold",
+) -> RunResult:
+    """Select a rule on a pilot audit, then certify it on a fresh audit.
+
+    The pilot audit picks the retained set G by the plugin rule. That set is
+    then frozen. The certification audit contributes labels only for traces
+    in the strata of G that were not in the pilot, drawn as a fresh simple
+    random sample from the remaining traces of each stratum. For s in G, with
+    W_s accepted traces, n_p pilot labels of which x_p were wrong, and n_c
+    certification labels of which x_c were wrong, let
+
+        H_s = hypergeom_upper(x_c, n_c, W_s - n_p, delta / |G|)
+
+    be the exact upper limit on the wrong share of the W_s - n_p traces that
+    the pilot did not cover. The stratum bound is
+
+        U_s = (x_p + (W_s - n_p) * H_s) / W_s
+
+    which is valid conditional on the pilot sample: the pilot labels are
+    known, and the certification sample is drawn without replacement from
+    the remaining traces. A union bound over the |G| strata in G, whose
+    number is fixed once the pilot is conditioned on, gives the guarantee.
+    """
+    if rule not in RULES:
+        raise ValueError(f"rule must be one of {RULES}")
+    _check_budget_delta(budget, delta)
+    overlap = set(pilot_labels["trace_id"].astype(str)) & set(cert_labels["trace_id"].astype(str))
+    if overlap:
+        raise ValueError(
+            f"pilot and certification labels share {len(overlap)} trace ids; the certification "
+            "audit must be drawn from traces that were not in the pilot"
+        )
+
+    pilot_counts = audit_counts(corpus, pilot_labels)
+    pilot_est = plugin_scores(pilot_counts)
+    pilot_choice = choose_rule(pilot_counts, pilot_est, budget, rule)
+    gstar = np.flatnonzero(pilot_choice["mask"])
+    k = len(gstar)
+
+    cert_counts = audit_counts(corpus, cert_labels)
+    weights = pilot_counts.weights
+    m = cert_counts.m
+    warnings: list[str] = []
+
+    in_g = set(int(i) for i in gstar)
+    outside = [i for i in range(m) if cert_counts.n[i] > 0 and i not in in_g]
+    if outside:
+        n_out = int(cert_counts.n[outside].sum())
+        warnings.append(
+            f"{n_out} certification labels fall in strata outside the pilot rule and do not enter the bound."
+        )
+
+    pilot_block = {
+        "labels_digest": labels_digest(pilot_labels),
+        "n_labels": int(len(pilot_labels)),
+        "n_pilot_wrong": int(pilot_counts.n_wrong),
+        "rule": pilot_choice["rule"],
+        "estimated_risk": (
+            float(weighted_mean(pilot_est[gstar], weights[gstar])) if k else None
+        ),
+        "strata": _strata_block(pilot_counts, extra=lambda i: {"estimate": float(pilot_est[i])}),
+    }
+
+    n_p = pilot_counts.n
+    x_p = pilot_counts.x
+    n_both = n_p + cert_counts.n
+    x_both = x_p + cert_counts.x
+    est_both = np.ones(m, dtype=float)
+    has_any = n_both > 0
+    est_both[has_any] = jeffreys_rate(x_both[has_any], n_both[has_any])
+
+    if k == 0:
+        warnings.append(
+            "The pilot rule retained nothing (no candidate met the budget on the pilot audit)."
+        )
+        decision = _empty_decision()
+        certified = False
+        guarantee = None
+        keep = None
+        strata = _strata_block(
+            cert_counts,
+            extra=lambda i: {
+                "in_pilot_rule": False,
+                "pilot_n_audited": int(n_p[i]),
+                "pilot_n_wrong": int(x_p[i]),
+                "estimate": float(est_both[i]),
+            },
+        )
+    else:
+        alpha_value = delta / k
+        upper = np.ones(m, dtype=float)
+        for i in sorted(in_g):
+            rem = float(weights[i] - n_p[i])
+            n_c = int(cert_counts.n[i])
+            if n_c > rem:
+                raise ValueError(
+                    f"{n_c} certification labels in stratum {stratum_label(pilot_counts.keys[i])!r} "
+                    f"exceed the {int(rem)} traces left after the pilot"
+                )
+            u_rem = float(hypergeom_upper(int(cert_counts.x[i]), n_c, int(rem), alpha_value)) if n_c > 0 else 1.0
+            upper[i] = (float(x_p[i]) + rem * u_rem) / float(weights[i])
+        bound = float(np.sum(weights[gstar] * upper[gstar]) / np.sum(weights[gstar]))
+        certified = bool(bound <= budget + 1e-12)
+        if certified:
+            kept_keys = [pilot_counts.keys[i] for i in gstar]
+            keep, keep_hash = _keep_and_digest(corpus, kept_keys)
+            guarantee = {
+                "confidence": 1.0 - delta,
+                "budget": budget,
+                "risk_bound": bound,
+                "scope": (
+                    "realized retained pool, given this corpus, the pilot audit, and the "
+                    "certification audit"
+                ),
+                "statement": (
+                    f"With probability at least {1.0 - delta:.2f}, at most {pct(bound, 2)} of the "
+                    f"retained traces are wrong (the budget was {pct(budget, 2)}). The retained set "
+                    "was chosen by the pilot audit before the certification labels were drawn, and "
+                    "the certification labels are correct gold labels on a fresh sample of the "
+                    "traces in the retained strata that were not in the pilot."
+                ),
+            }
+        else:
+            keep, keep_hash, guarantee = None, None, None
+            warnings.append(
+                f"The pilot rule could not be certified: its upper bound is {pct(bound, 2)}, above the "
+                f"budget of {pct(budget, 2)}. No traces are certified. Add labels to the certification "
+                "audit or raise the budget."
+            )
+        decision = {
+            "rule": pilot_choice["rule"],
+            "retained_strata": [stratum_dict(pilot_counts.keys[i]) for i in gstar],
+            "retained_names": [stratum_label(pilot_counts.keys[i]) for i in gstar],
+            "n_retained": int(round(float(weights[gstar].sum()))),
+            "fraction_retained": float(weights[gstar].sum() / weights.sum()),
+            "estimated_risk": float(weighted_mean(est_both[gstar], weights[gstar])),
+            "risk_upper_bound": bound,
+            "keep_digest": keep_hash,
+        }
+        unaudited_in_g = [stratum_label(pilot_counts.keys[i]) for i in gstar if cert_counts.n[i] == 0]
+        if unaudited_in_g:
+            warnings.append(
+                "Strata in the pilot rule with no certification labels (the unaudited remainder "
+                "gets bound 1.0): " + ", ".join(unaudited_in_g)
+            )
+        thin = [stratum_label(pilot_counts.keys[i]) for i in gstar if 0 < cert_counts.n[i] < 10]
+        if thin:
+            warnings.append("Fewer than 10 certification labels in: " + ", ".join(thin) + ".")
+        strata = _strata_block(
+            cert_counts,
+            upper=upper,
+            alpha=np.full(m, alpha_value),
+            extra=lambda i: {
+                "in_pilot_rule": bool(i in in_g),
+                "pilot_n_audited": int(n_p[i]),
+                "pilot_n_wrong": int(x_p[i]),
+                "estimate": float(est_both[i]),
+            },
+        )
+
+    cert = {
+        "schema": CERT_SCHEMA,
+        "assay_version": __version__,
+        "created_at": _now(),
+        "method": "twostage_cp",
+        "certified": certified,
+        "corpus": _corpus_block(corpus),
+        "parameters": {
+            "budget": budget,
+            "delta": delta,
+            "rule": rule,
+            "simultaneous": "bonferroni_over_retained_strata",
+        },
+        "audit": _labels_block(cert_labels),
+        "strata": strata,
+        "pilot": pilot_block,
+        "decision": decision,
+        "guarantee": guarantee,
+        "warnings": warnings,
+    }
+    return RunResult(certificate=cert, keep=keep, counts=cert_counts, choice=pilot_choice)
+
+
+@dataclass
+class RunResult:
+    certificate: dict
+    keep: pd.DataFrame | None
+    counts: AuditCounts
+    choice: dict
+
+
+def write_certificate(cert: dict, out_dir: str | Path, keep: pd.DataFrame | None = None) -> dict:
+    """Write certificate.json, certificate.md, and keep.csv when applicable."""
+    out = Path(out_dir)
+    out.mkdir(parents=True, exist_ok=True)
+    paths = {}
+    cert_path = out / "certificate.json"
+    cert_path.write_text(json.dumps(cert, indent=2) + "\n", encoding="utf-8")
+    paths["certificate"] = str(cert_path)
+    md_path = out / "certificate.md"
+    md_path.write_text(certificate_markdown(cert), encoding="utf-8")
+    paths["summary"] = str(md_path)
+    keep_path = out / "keep.csv"
+    if keep is not None:
+        keep.to_csv(keep_path, index=False)
+        paths["keep"] = str(keep_path)
+    elif keep_path.exists():
+        # A stale keep.csv next to a result with no retained set would be easy to misuse.
+        keep_path.unlink()
+    return paths
+
+
+def certificate_markdown(cert: dict) -> str:
+    """Human summary of a certificate."""
+    method = cert["method"]
+    certified = cert["certified"]
+    lines: list[str] = []
+    if method == "plugin":
+        lines.append("# Assay selection (no risk guarantee)")
+    elif certified:
+        lines.append("# Assay certificate")
+    else:
+        lines.append("# Assay result: not certified")
+    lines.append("")
+    corpus = cert["corpus"]
+    params = cert["parameters"]
+    lines.append(
+        f"- Corpus: {corpus['n_prompts']:,} prompts, {corpus['n_traces']:,} traces, "
+        f"{corpus['n_accepted']:,} accepted by the verifier"
+    )
+    lines.append(f"- Corpus digest: `{corpus['digest']}`")
+    lines.append(f"- Method: `{method}`")
+    lines.append(f"- Budget: {pct(params['budget'], 2)} wrong traces in the retained pool")
+    lines.append(f"- Confidence: {pct(1.0 - params['delta'], 0)} (delta = {params['delta']})")
+    lines.append(f"- Rule family: {params['rule']}")
+    dec = cert["decision"]
+    lines.append(
+        f"- Retained: {dec['n_retained']:,} accepted traces ({pct(dec['fraction_retained'])}) "
+        f"from {len(dec['retained_strata'])} strata"
+    )
+    lines.append(f"- Estimated wrong rate in the retained pool: {pct(dec['estimated_risk'], 2)}")
+    if dec["risk_upper_bound"] is not None:
+        if certified:
+            lines.append(
+                f"- Upper bound on the wrong rate of the retained pool: {pct(dec['risk_upper_bound'], 2)}"
+            )
+        else:
+            lines.append(
+                f"- Upper bound on the wrong rate of the proposed pool: {pct(dec['risk_upper_bound'], 2)} "
+                "(above the budget; not certified)"
+            )
+    lines.append(f"- Labels digest: `{cert['audit']['labels_digest']}`")
+    lines.append("")
+    if cert["guarantee"] is not None:
+        lines.append("## What this certifies")
+        lines.append("")
+        lines.append(cert["guarantee"]["statement"])
+        lines.append("")
+    if method == "twostage_cp" and cert["pilot"] is not None:
+        pilot = cert["pilot"]
+        lines.append("## Pilot audit")
+        lines.append("")
+        lines.append(f"- Pilot labels: {pilot['n_labels']} (digest `{pilot['labels_digest']}`)")
+        lines.append(
+            f"- Pilot estimated wrong rate of the proposed set: {pct(pilot['estimated_risk'], 2)}"
+        )
+        rule = pilot["rule"]
+        if rule is None:
+            lines.append("- Pilot rule: retained nothing")
+        elif rule["type"] == "threshold":
+            lines.append(f"- Pilot rule: keep strata with S >= {rule['min_s']}")
+        else:
+            lines.append("- Pilot rule: keep a prefix of the pilot-ranked strata")
+        lines.append("")
+    rule = dec["rule"]
+    if rule is not None:
+        if rule["type"] == "threshold":
+            lines.append(f"## Decision rule: keep strata with S >= {rule['min_s']}")
+        else:
+            lines.append("## Decision rule: keep a prefix of the ranked strata")
+        lines.append("")
+    if dec["retained_names"]:
+        lines.append("Retained strata: " + ", ".join(f"`{n}`" for n in dec["retained_names"]))
+        lines.append("")
+    lines.append("## Strata")
+    lines.append("")
+    strata = cert["strata"]
+    if method == "twostage_cp":
+        headers = [
+            "Stratum",
+            "Weight",
+            "Pilot n",
+            "Pilot wrong",
+            "Cert n",
+            "Cert wrong",
+            "Upper bound",
+        ]
+        rows = []
+        for s in strata:
+            ub = (
+                pct(s["upper_bound"], 2)
+                if s.get("in_pilot_rule") and s.get("upper_bound") is not None
+                else "n/a"
+            )
+            rows.append(
+                [
+                    s["stratum"],
+                    f"{s['weight']:,}",
+                    s.get("pilot_n_audited", 0),
+                    s.get("pilot_n_wrong", 0),
+                    s["n_audited"],
+                    s["n_wrong"],
+                    ub,
+                ]
+            )
+    else:
+        headers = ["Stratum", "Weight", "Audited", "Wrong", "Rate", "Upper bound"]
+        rows = []
+        for s in strata:
+            ub = pct(s["upper_bound"], 2) if s.get("upper_bound") is not None else "n/a"
+            rate = pct(s["wrong_rate"], 2) if s["wrong_rate"] is not None else "n/a"
+            rows.append([s["stratum"], f"{s['weight']:,}", s["n_audited"], s["n_wrong"], rate, ub])
+    lines.append(table(headers, rows))
+    lines.append("")
+    if cert["warnings"]:
+        lines.append("## Warnings")
+        lines.append("")
+        for w in cert["warnings"]:
+            lines.append(f"- {w}")
+        lines.append("")
+    if cert.get("assay_version"):
+        lines.append(f"Produced by assay {cert['assay_version']}.")
+        lines.append("")
+    return "\n".join(lines)
+
+
+def _compare(expected, actual, path: str, problems: list[str]) -> None:
+    if isinstance(expected, dict):
+        if not isinstance(actual, dict):
+            problems.append(f"{path}: expected an object")
+            return
+        for key, value in expected.items():
+            if key not in actual:
+                problems.append(f"{path}.{key}: missing")
+            else:
+                _compare(value, actual[key], f"{path}.{key}", problems)
+        extra = sorted(set(actual) - set(expected))
+        for key in extra:
+            problems.append(f"{path}.{key}: unexpected field")
+        return
+    if isinstance(expected, list):
+        if not isinstance(actual, list):
+            problems.append(f"{path}: expected a list")
+            return
+        if len(expected) != len(actual):
+            problems.append(f"{path}: expected {len(expected)} entries, found {len(actual)}")
+            return
+        for i, (e, a) in enumerate(zip(expected, actual)):
+            _compare(e, a, f"{path}[{i}]", problems)
+        return
+    if isinstance(expected, bool) or isinstance(actual, bool) or expected is None or actual is None:
+        if expected != actual or type(expected) is not type(actual):
+            problems.append(f"{path}: expected {expected!r}, found {actual!r}")
+        return
+    if isinstance(expected, (int, float)) and isinstance(actual, (int, float)):
+        if abs(float(expected) - float(actual)) > 1e-9:
+            problems.append(f"{path}: expected {expected!r}, found {actual!r}")
+        return
+    if expected != actual:
+        problems.append(f"{path}: expected {expected!r}, found {actual!r}")
+
+
+@dataclass
+class Verification:
+    ok: bool
+    problems: list[str]
+    notes: list[str]
+
+
+def verify_certificate(
+    cert: dict,
+    corpus: Corpus,
+    labels: pd.DataFrame | None = None,
+    pilot_labels: pd.DataFrame | None = None,
+    keep: pd.DataFrame | None = None,
+) -> Verification:
+    """Recompute a certificate from the corpus and labels and compare."""
+    problems: list[str] = []
+    notes: list[str] = []
+    if not isinstance(cert, dict):
+        return Verification(False, ["certificate is not a JSON object"], notes)
+    if cert.get("schema") != CERT_SCHEMA:
+        problems.append(f"schema: expected {CERT_SCHEMA!r}, found {cert.get('schema')!r}")
+    method = cert.get("method")
+    if method not in METHODS:
+        problems.append(f"method: unknown method {method!r}")
+        return Verification(False, problems, notes)
+    params = cert.get("parameters")
+    if not isinstance(params, dict):
+        problems.append("parameters: missing or not an object")
+        return Verification(False, problems, notes)
+    if labels is None:
+        problems.append("labels: this certificate cannot be verified without the audit labels")
+        return Verification(False, problems, notes)
+    if method == "twostage_cp" and pilot_labels is None:
+        problems.append("pilot_labels: this certificate needs the pilot labels to verify")
+        return Verification(False, problems, notes)
+
+    try:
+        budget = float(params["budget"])
+        delta = float(params["delta"])
+        rule = params.get("rule", "threshold")
+        if method == "twostage_cp":
+            result = run_twostage(corpus, pilot_labels, labels, budget=budget, delta=delta, rule=rule)
+        elif method == "oneshot_cp":
+            result = run_oneshot(
+                corpus,
+                labels,
+                budget=budget,
+                delta=delta,
+                rule=rule,
+                simultaneous=params.get("simultaneous", "bonferroni"),
+                method="certified",
+            )
+        else:
+            result = run_oneshot(
+                corpus, labels, budget=budget, delta=delta, rule=rule, method="plugin"
+            )
+    except (AuditError, ValueError, KeyError, TypeError) as exc:
+        problems.append(f"could not recompute the certificate: {exc}")
+        return Verification(False, problems, notes)
+
+    expected = result.certificate
+
+    # Check labels first so a wrong labels file gives a clear message.
+    actual_audit = cert.get("audit") or {}
+    if actual_audit.get("labels_digest") != expected["audit"]["labels_digest"]:
+        problems.append("labels: the labels file does not match the digest in the certificate")
+    if method == "twostage_cp":
+        actual_pilot = cert.get("pilot") or {}
+        if actual_pilot.get("labels_digest") != expected["pilot"]["labels_digest"]:
+            problems.append("pilot_labels: the pilot labels file does not match the digest in the certificate")
+    if problems:
+        return Verification(False, problems, notes)
+
+    checked_top = [
+        "method",
+        "certified",
+        "corpus",
+        "parameters",
+        "audit",
+        "strata",
+        "pilot",
+        "decision",
+        "guarantee",
+    ]
+    for key in checked_top:
+        if key not in cert:
+            problems.append(f"{key}: missing")
+            continue
+        _compare(expected[key], cert[key], key, problems)
+    allowed = set(expected) | {"created_at", "warnings", "assay_version"}
+    for key in sorted(set(cert) - allowed):
+        problems.append(f"{key}: unexpected field")
+    if cert.get("assay_version") and cert.get("assay_version") != __version__:
+        notes.append(
+            f"Certificate was produced by assay {cert.get('assay_version')}; recomputed with {__version__}."
+        )
+
+    if cert.get("certified") is True and method in ("oneshot_cp", "twostage_cp"):
+        bound = expected["decision"]["risk_upper_bound"]
+        if bound is None or bound > budget + 1e-12:
+            problems.append("guarantee: certified is true but the recomputed bound exceeds the budget")
+    if method == "plugin":
+        notes.append("Method is plugin: the numbers are point estimates and no risk guarantee is claimed.")
+    elif cert.get("certified") is False:
+        bound = expected["decision"]["risk_upper_bound"]
+        if bound is None:
+            notes.append("Not certified: no candidate rule met the budget.")
+        else:
+            notes.append(
+                f"Not certified: the recomputed upper bound is {pct(bound, 2)} "
+                f"against a budget of {pct(budget, 2)}."
+            )
+
+    if keep is not None:
+        if "trace_id" not in keep.columns or "keep" not in keep.columns:
+            problems.append("keep: file must have trace_id and keep columns")
+        elif result.keep is None:
+            problems.append("keep: the certificate has no retained selection to check against")
+        else:
+            expected_keep = result.keep
+            actual = keep[["trace_id", "keep"]].copy()
+            actual["trace_id"] = actual["trace_id"].astype(str)
+            merged = expected_keep.merge(
+                actual, on="trace_id", how="outer", suffixes=("_expected", "_found"), indicator=True
+            )
+            if (merged["_merge"] != "both").any():
+                problems.append("keep: the set of trace ids does not match the certified selection")
+            else:
+                mismatch = int(
+                    (merged["keep_expected"].astype(int) != merged["keep_found"].astype(int)).sum()
+                )
+                if mismatch:
+                    problems.append(f"keep: {mismatch} rows disagree with the certified selection")
+        if cert.get("decision", {}).get("keep_digest") != expected["decision"]["keep_digest"]:
+            problems.append("keep: the keep digest in the certificate does not match the recomputed selection")
+    return Verification(ok=not problems, problems=problems, notes=notes)

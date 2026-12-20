@@ -1,0 +1,46 @@
+name: Bug report
+description: Something crashed, gave a wrong number, or a certificate did not verify.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting. Please do not attach private data; a small synthetic trace table and labels reproduce almost every problem.
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened
+      description: What did you run, and what did you expect instead?
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: Minimal reproduction
+      description: Commands or Python code, plus the smallest corpus and labels you can make that show the problem.
+      render: shell
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Assay version
+      description: Output of `assay --version` or `python -c "import assay; print(assay.__version__)"`.
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: Python and operating system
+      placeholder: Python 3.12.4, Ubuntu 24.04
+    validations:
+      required: true
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Checks
+      options:
+        - label: I searched existing issues and did not find this problem.
+          required: true
+        - label: This report contains no private or sensitive data.
+          required: true

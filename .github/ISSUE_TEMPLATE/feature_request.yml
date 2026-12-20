@@ -1,0 +1,43 @@
+name: Feature request
+description: Propose a new capability, adapter, rule family, or method.
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem
+      description: What are you trying to do that Assay does not support today?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed change
+      description: What should Assay do? Include the interface you have in mind if you have one.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+      description: Current workarounds, or other designs you thought about.
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      multiple: true
+      options:
+        - Audit design
+        - Label ingestion
+        - Bounds or certification
+        - Certificate format or verification
+        - Planning
+        - Reporting
+        - Dataset adapter
+        - CLI
+        - Documentation
+        - Validation
+  - type: markdown
+    attributes:
+      value: |
+        If the request changes a statistical guarantee, a rule family, or the certificate schema, please describe the argument for why it is valid, or open a discussion first. Contributions are welcome; see `CONTRIBUTING.md`.

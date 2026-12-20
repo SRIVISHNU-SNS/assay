@@ -1,0 +1,102 @@
+{
+  "note": "Proxy labels from numeric boxed-answer vs reference comparison; not human gold.",
+  "budget": 0.05,
+  "delta": 0.1,
+  "corpus": {
+    "digest": "sha256:eef64aea6fa93319bf68d53b49f940463c26c486215f8fa52d46dfd849a50b94",
+    "n_prompts": 3781,
+    "n_traces": 7562,
+    "n_accepted": 6972,
+    "strata": [
+      {
+        "stratum": "K=2,S=1",
+        "weight": 590
+      },
+      {
+        "stratum": "K=2,S=2",
+        "weight": 6382
+      }
+    ]
+  },
+  "oneshot": {
+    "labels": 400,
+    "labels_wrong_proxy": 17,
+    "certified": true,
+    "retained": 6382,
+    "retained_strata": [
+      "K=2,S=2"
+    ],
+    "risk_upper_bound": 0.04199310560952679,
+    "estimated_risk": 0.025885558583106268,
+    "verified": true
+  },
+  "twostage": {
+    "pilot_labels": 150,
+    "pilot_wrong_proxy": 7,
+    "pilot_rule": {
+      "type": "threshold",
+      "min_s": 1
+    },
+    "pilot_kept_strata": [
+      "K=2,S=1",
+      "K=2,S=2"
+    ],
+    "cert_labels": 600,
+    "cert_wrong_proxy": 42,
+    "certified": true,
+    "retained": 6972,
+    "retained_strata": [
+      "K=2,S=1",
+      "K=2,S=2"
+    ],
+    "risk_upper_bound": 0.04632816982214573,
+    "estimated_risk": 0.03003350789174937,
+    "verified": true
+  },
+  "plan": [
+    {
+      "labels": 200,
+      "pilot_labels": 0,
+      "cert_labels": 200,
+      "p_certified": 0.2735,
+      "p_keep_target": 0.2735,
+      "mean_kept_fraction": 0.252259323006311,
+      "mean_kept_fraction_when_certified": 0.9223375612662194,
+      "mean_risk_when_certified": 0.03318335141519547,
+      "p_violation": 0.0
+    },
+    {
+      "labels": 400,
+      "pilot_labels": 0,
+      "cert_labels": 400,
+      "p_certified": 0.4555,
+      "p_keep_target": 0.4555,
+      "mean_kept_fraction": 0.42884337349397594,
+      "mean_kept_fraction_when_certified": 0.941478317220584,
+      "mean_risk_when_certified": 0.03394852821827686,
+      "p_violation": 0.0
+    },
+    {
+      "labels": 800,
+      "pilot_labels": 0,
+      "cert_labels": 800,
+      "p_certified": 0.7865,
+      "p_keep_target": 0.7865,
+      "mean_kept_fraction": 0.7488845381526105,
+      "mean_kept_fraction_when_certified": 0.9521736022283668,
+      "mean_risk_when_certified": 0.034376086252547386,
+      "p_violation": 0.0
+    },
+    {
+      "labels": 1200,
+      "pilot_labels": 0,
+      "cert_labels": 1200,
+      "p_certified": 0.916,
+      "p_keep_target": 0.916,
+      "mean_kept_fraction": 0.8862969018932875,
+      "mean_kept_fraction_when_certified": 0.9675730370014055,
+      "mean_risk_when_certified": 0.034991698838434185,
+      "p_violation": 0.0
+    }
+  ]
+}

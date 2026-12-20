@@ -1,0 +1,136 @@
+{
+  "schema": "assay.certificate/v1",
+  "assay_version": "0.1.0",
+  "created_at": "2026-12-20T03:49:01+00:00",
+  "method": "twostage_cp",
+  "certified": true,
+  "corpus": {
+    "digest": "sha256:eef64aea6fa93319bf68d53b49f940463c26c486215f8fa52d46dfd849a50b94",
+    "n_prompts": 3781,
+    "n_traces": 7562,
+    "n_accepted": 6972,
+    "strata_by": [
+      "K",
+      "S"
+    ]
+  },
+  "parameters": {
+    "budget": 0.05,
+    "delta": 0.1,
+    "rule": "threshold",
+    "simultaneous": "bonferroni_over_retained_strata"
+  },
+  "audit": {
+    "labels_digest": "sha256:7f834aed2d1aeabc6d2d75eb674208c793afccc0d7cd5a3c32f736f9d67012d9",
+    "n_labels": 600
+  },
+  "strata": [
+    {
+      "key": {
+        "K": 2,
+        "S": 1
+      },
+      "stratum": "K=2,S=1",
+      "weight": 590,
+      "n_prompts": 590,
+      "n_audited": 300,
+      "n_wrong": 36,
+      "wrong_rate": 0.12,
+      "upper_bound": 0.13220338983050847,
+      "alpha": 0.05,
+      "in_pilot_rule": true,
+      "pilot_n_audited": 75,
+      "pilot_n_wrong": 5,
+      "estimate": 0.11037234042553191
+    },
+    {
+      "key": {
+        "K": 2,
+        "S": 2
+      },
+      "stratum": "K=2,S=2",
+      "weight": 6382,
+      "n_prompts": 3191,
+      "n_audited": 300,
+      "n_wrong": 6,
+      "wrong_rate": 0.02,
+      "upper_bound": 0.038389219680350986,
+      "alpha": 0.05,
+      "in_pilot_rule": true,
+      "pilot_n_audited": 75,
+      "pilot_n_wrong": 2,
+      "estimate": 0.022606382978723406
+    }
+  ],
+  "pilot": {
+    "labels_digest": "sha256:b3dd7127e43c89f5de6179e128c3790d23c6fb5cd81d02e85a5d60af1a3ed0af",
+    "n_labels": 150,
+    "n_pilot_wrong": 7,
+    "rule": {
+      "type": "threshold",
+      "min_s": 1
+    },
+    "estimated_risk": 0.036235166228825076,
+    "strata": [
+      {
+        "key": {
+          "K": 2,
+          "S": 1
+        },
+        "stratum": "K=2,S=1",
+        "weight": 590,
+        "n_prompts": 590,
+        "n_audited": 75,
+        "n_wrong": 5,
+        "wrong_rate": 0.06666666666666667,
+        "estimate": 0.07236842105263158
+      },
+      {
+        "key": {
+          "K": 2,
+          "S": 2
+        },
+        "stratum": "K=2,S=2",
+        "weight": 6382,
+        "n_prompts": 3191,
+        "n_audited": 75,
+        "n_wrong": 2,
+        "wrong_rate": 0.02666666666666667,
+        "estimate": 0.03289473684210526
+      }
+    ]
+  },
+  "decision": {
+    "rule": {
+      "type": "threshold",
+      "min_s": 1
+    },
+    "retained_strata": [
+      {
+        "K": 2,
+        "S": 1
+      },
+      {
+        "K": 2,
+        "S": 2
+      }
+    ],
+    "retained_names": [
+      "K=2,S=1",
+      "K=2,S=2"
+    ],
+    "n_retained": 6972,
+    "fraction_retained": 1.0,
+    "estimated_risk": 0.03003350789174937,
+    "risk_upper_bound": 0.04632816982214573,
+    "keep_digest": "sha256:d3a70b61164b6a1a0d4f4d30a88551a8cee2b2617bffa489385878c7df04be6d"
+  },
+  "guarantee": {
+    "confidence": 0.9,
+    "budget": 0.05,
+    "risk_bound": 0.04632816982214573,
+    "scope": "realized retained pool, given this corpus, the pilot audit, and the certification audit",
+    "statement": "With probability at least 0.90, at most 4.63% of the retained traces are wrong (the budget was 5.00%). The retained set was chosen by the pilot audit before the certification labels were drawn, and the certification labels are correct gold labels on a fresh sample of the traces in the retained strata that were not in the pilot."
+  },
+  "warnings": []
+}

@@ -1,0 +1,86 @@
+{
+  "schema": "assay.certificate/v1",
+  "assay_version": "0.1.0",
+  "created_at": "2026-12-20T03:48:52+00:00",
+  "method": "oneshot_cp",
+  "certified": true,
+  "corpus": {
+    "digest": "sha256:eef64aea6fa93319bf68d53b49f940463c26c486215f8fa52d46dfd849a50b94",
+    "n_prompts": 3781,
+    "n_traces": 7562,
+    "n_accepted": 6972,
+    "strata_by": [
+      "K",
+      "S"
+    ]
+  },
+  "parameters": {
+    "budget": 0.05,
+    "delta": 0.1,
+    "rule": "threshold",
+    "simultaneous": "bonferroni"
+  },
+  "audit": {
+    "labels_digest": "sha256:7face39e24b57d3344b8b5d8007f4f948aa1d3640e87d340f3f31250c78be6e5",
+    "n_labels": 400
+  },
+  "strata": [
+    {
+      "key": {
+        "K": 2,
+        "S": 1
+      },
+      "stratum": "K=2,S=1",
+      "weight": 590,
+      "n_prompts": 590,
+      "n_audited": 34,
+      "n_wrong": 8,
+      "wrong_rate": 0.23529411764705882,
+      "upper_bound": 0.37966101694915255,
+      "alpha": 0.05
+    },
+    {
+      "key": {
+        "K": 2,
+        "S": 2
+      },
+      "stratum": "K=2,S=2",
+      "weight": 6382,
+      "n_prompts": 3191,
+      "n_audited": 366,
+      "n_wrong": 9,
+      "wrong_rate": 0.02459016393442623,
+      "upper_bound": 0.04199310560952679,
+      "alpha": 0.05
+    }
+  ],
+  "pilot": null,
+  "decision": {
+    "rule": {
+      "type": "threshold",
+      "min_s": 2
+    },
+    "retained_strata": [
+      {
+        "K": 2,
+        "S": 2
+      }
+    ],
+    "retained_names": [
+      "K=2,S=2"
+    ],
+    "n_retained": 6382,
+    "fraction_retained": 0.9153757888697648,
+    "estimated_risk": 0.025885558583106268,
+    "risk_upper_bound": 0.04199310560952679,
+    "keep_digest": "sha256:50c402e153ad853fa45072f08bd1c13af6a2bda773908b2e18dbc6a08f6a55f1"
+  },
+  "guarantee": {
+    "confidence": 0.9,
+    "budget": 0.05,
+    "risk_bound": 0.04199310560952679,
+    "scope": "realized retained pool, given this corpus and the audit labels",
+    "statement": "With probability at least 0.90, at most 4.20% of the retained traces are wrong (the budget was 5.00%). The guarantee covers the pool actually kept from this corpus. It rests on two assumptions: the audit labels are correct gold labels, and they were collected on a probability sample of each stratum (as `assay design` draws) independently of the verifier's verdict."
+  },
+  "warnings": []
+}

@@ -1,0 +1,25 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.eggs/
+build/
+dist/
+.venv/
+venv/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+
+# Local data and scratch output
+.cache/
+*.parquet
+!examples/**/data/*.parquet
+
+# Editors and operating systems
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

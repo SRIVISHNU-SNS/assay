@@ -1,0 +1,396 @@
+import json
+
+import pandas as pd
+import pytest
+
+from assay._version import __version__
+from assay.cli import main
+from conftest import standard_prompts, traces_from_prompts
+
+
+def _fill(sheet_path, key_path, fill_value):
+    """Write a completed rater sheet using the private key, the way a rater would."""
+    sheet = pd.read_csv(sheet_path, dtype={"trace_id": str}, keep_default_na=False)
+    key = pd.read_csv(key_path, dtype={"trace_id": str, "blind_id": str})
+    lookup = dict(zip(key["blind_id"], key["trace_id"]))
+    out = pd.DataFrame({"trace_id": sheet["trace_id"]})
+    out["rater_label"] = [fill_value(lookup[blind]) for blind in sheet["trace_id"]]
+    filled = sheet_path.parent / "filled.csv"
+    out.to_csv(filled, index=False)
+    return filled
+
+
+def test_version_and_argument_errors(capsys):
+    with pytest.raises(SystemExit) as exc:
+        main(["--version"])
+    assert exc.value.code == 0
+    assert f"assay {__version__}" in capsys.readouterr().out
+
+    with pytest.raises(SystemExit) as exc:
+        main([])
+    assert exc.value.code == 2
+
+    with pytest.raises(SystemExit) as exc:
+        main(["frobnicate"])
+    assert exc.value.code == 2
+
+
+def test_missing_corpus_is_reported_with_exit_code_2(tmp_path, capsys):
+    code = main(["report", str(tmp_path / "nope.csv")])
+    captured = capsys.readouterr()
+    assert code == 2
+    assert "assay: error:" in captured.err and "not found" in captured.err
+    assert captured.out == ""
+
+
+def test_report_design_ingest_certify_verify_roundtrip(tmp_path, capsys):
+    corpus_path = tmp_path / "corpus.csv"
+    traces_from_prompts(standard_prompts()).to_csv(corpus_path, index=False)
+
+    assert main(["report", str(corpus_path), "--out", str(tmp_path / "report.md")]) == 0
+    assert "Wrote report to" in capsys.readouterr().out
+    report_md = (tmp_path / "report.md").read_text(encoding="utf-8")
+    assert report_md.startswith("# Assay report")
+    assert "## Sensitivity without labels" in report_md
+
+    design_dir = tmp_path / "design"
+    assert main(["design", str(corpus_path), "--n", "6", "--seed", "1", "--out", str(design_dir)]) == 0
+    out = capsys.readouterr().out
+    assert "Wrote 6 sampled labels" in out and "stage: audit" in out
+    assert "Keep key.csv private" in out
+    for name in ("sheet.csv", "key.csv", "design.json", "RATER_INSTRUCTIONS.md"):
+        assert (design_dir / name).exists()
+    responses = sorted((design_dir / "responses").glob("*.txt"))
+    assert len(responses) == 6
+    design_meta = json.loads((design_dir / "design.json").read_text(encoding="utf-8"))
+    assert design_meta["n_sampled"] == 6 and design_meta["blinded"] is True
+
+    filled = _fill(design_dir / "sheet.csv", design_dir / "key.csv", lambda tid: 1)
+    labels_path = tmp_path / "labels.csv"
+    assert (
+        main(
+            [
+                "ingest",
+                "--key",
+                str(design_dir / "key.csv"),
+                "--rater-a",
+                str(filled),
+                "--out",
+                str(labels_path),
+            ]
+        )
+        == 0
+    )
+    out = capsys.readouterr().out
+    assert "Audit ingestion report" in out
+    assert "Wrote 6 resolved labels" in out
+    labels = pd.read_csv(labels_path)
+    assert len(labels) == 6 and set(labels.columns) == {"trace_id", "gold", "source"}
+    assert (labels["gold"] == 1).all()
+
+    with_labels = tmp_path / "report_audit.md"
+    assert (
+        main(
+            [
+                "report",
+                str(corpus_path),
+                "--labels",
+                str(labels_path),
+                "--budget",
+                "0.99",
+                "--out",
+                str(with_labels),
+            ]
+        )
+        == 0
+    )
+    capsys.readouterr()
+    text = with_labels.read_text(encoding="utf-8")
+    assert "## Audit" in text and "Certified rule: keep S>=1" in text
+
+    cert_dir = tmp_path / "cert"
+    assert (
+        main(
+            [
+                "certify",
+                str(corpus_path),
+                "--labels",
+                str(labels_path),
+                "--budget",
+                "0.99",
+                "--out",
+                str(cert_dir),
+            ]
+        )
+        == 0
+    )
+    out = capsys.readouterr().out
+    assert "Certificate:" in out and "Keep list:" in out
+    cert = json.loads((cert_dir / "certificate.json").read_text(encoding="utf-8"))
+    assert cert["method"] == "oneshot_cp" and cert["certified"] is True
+    assert (cert_dir / "certificate.md").exists() and (cert_dir / "keep.csv").exists()
+    keep = pd.read_csv(cert_dir / "keep.csv")
+    assert int(keep["keep"].sum()) == 13
+
+    assert (
+        main(
+            [
+                "verify",
+                str(cert_dir / "certificate.json"),
+                str(corpus_path),
+                "--labels",
+                str(labels_path),
+                "--keep",
+                str(cert_dir / "keep.csv"),
+            ]
+        )
+        == 0
+    )
+    out = capsys.readouterr().out
+    assert out.startswith("VALID")
+    assert "method: oneshot_cp" in out
+    assert "retained: 13 traces (100.0%)" in out
+
+    # tampering with the claimed bound is caught
+    tampered = json.loads((cert_dir / "certificate.json").read_text(encoding="utf-8"))
+    tampered["decision"]["risk_upper_bound"] = 0.001
+    tampered_path = cert_dir / "tampered.json"
+    tampered_path.write_text(json.dumps(tampered), encoding="utf-8")
+    assert (
+        main(
+            [
+                "verify",
+                str(tampered_path),
+                str(corpus_path),
+                "--labels",
+                str(labels_path),
+                "--keep",
+                str(cert_dir / "keep.csv"),
+            ]
+        )
+        == 1
+    )
+    out = capsys.readouterr().out
+    assert out.startswith("INVALID")
+
+    # twostage needs pilot labels
+    assert (
+        main(
+            [
+                "certify",
+                str(corpus_path),
+                "--labels",
+                str(labels_path),
+                "--method",
+                "twostage",
+                "--out",
+                str(tmp_path / "bad_ts"),
+            ]
+        )
+        == 2
+    )
+    assert "--pilot-labels" in capsys.readouterr().err
+    assert (
+        main(
+            [
+                "design",
+                str(corpus_path),
+                "--n",
+                "2",
+                "--for-cert",
+                "--budget",
+                "0.99",
+                "--out",
+                str(tmp_path / "bad_design"),
+            ]
+        )
+        == 2
+    )
+    assert "--pilot-labels" in capsys.readouterr().err
+
+
+def test_twostage_cli_flow(tmp_path, capsys):
+    corpus_path = tmp_path / "corpus.csv"
+    traces_from_prompts(standard_prompts()).to_csv(corpus_path, index=False)
+    # one correct pilot label from each of the four accepted strata
+    pilot_path = tmp_path / "pilot.csv"
+    pd.DataFrame({"trace_id": ["c0#0", "b0#0", "a0#0", "d0#0"], "gold": [1, 1, 1, 1]}).to_csv(
+        pilot_path, index=False
+    )
+
+    cert_design = tmp_path / "cert_design"
+    assert (
+        main(
+            [
+                "design",
+                str(corpus_path),
+                "--n",
+                "9",
+                "--seed",
+                "0",
+                "--for-cert",
+                "--pilot-labels",
+                str(pilot_path),
+                "--budget",
+                "0.99",
+                "--out",
+                str(cert_design),
+            ]
+        )
+        == 0
+    )
+    out = capsys.readouterr().out
+    assert "Wrote 9 sampled labels" in out and "stage: certification" in out
+    meta = json.loads((cert_design / "design.json").read_text(encoding="utf-8"))
+    assert meta["stage"] == "certification"
+    assert meta["excluded_trace_ids"] == 4
+    assert sorted(meta["pilot_retained"]) == ["K=1,S=1", "K=2,S=1", "K=2,S=2", "K=4,S=3"]
+    key = pd.read_csv(cert_design / "key.csv", dtype={"trace_id": str})
+    assert len(key) == 9
+    assert not set(key["trace_id"]) & {"c0#0", "b0#0", "a0#0", "d0#0"}
+
+    filled = _fill(cert_design / "sheet.csv", cert_design / "key.csv", lambda tid: 1)
+    cert_labels = tmp_path / "cert_labels.csv"
+    assert main(["ingest", "--key", str(cert_design / "key.csv"), "--rater-a", str(filled), "--out", str(cert_labels)]) == 0
+    capsys.readouterr()
+
+    out_dir = tmp_path / "ts_cert"
+    assert (
+        main(
+            [
+                "certify",
+                str(corpus_path),
+                "--labels",
+                str(cert_labels),
+                "--pilot-labels",
+                str(pilot_path),
+                "--method",
+                "twostage",
+                "--budget",
+                "0.99",
+                "--out",
+                str(out_dir),
+            ]
+        )
+        == 0
+    )
+    capsys.readouterr()
+    cert = json.loads((out_dir / "certificate.json").read_text(encoding="utf-8"))
+    assert cert["method"] == "twostage_cp" and cert["certified"] is True
+    assert [s["pilot_n_audited"] for s in cert["strata"]] == [1, 1, 1, 1]
+    assert (out_dir / "keep.csv").exists()
+
+    assert (
+        main(
+            [
+                "verify",
+                str(out_dir / "certificate.json"),
+                str(corpus_path),
+                "--labels",
+                str(cert_labels),
+                "--pilot-labels",
+                str(pilot_path),
+                "--keep",
+                str(out_dir / "keep.csv"),
+            ]
+        )
+        == 0
+    )
+    out = capsys.readouterr().out
+    assert out.startswith("VALID") and "method: twostage_cp" in out
+
+
+def test_plan_convert_and_plugin_cli(tmp_path, capsys):
+    corpus_path = tmp_path / "corpus.csv"
+    traces_from_prompts(standard_prompts()).to_csv(corpus_path, index=False)
+
+    plan_md = tmp_path / "plan.md"
+    assert (
+        main(
+            [
+                "plan",
+                str(corpus_path),
+                "--assume-risk",
+                "0.02",
+                "--sizes",
+                "6,12",
+                "--replicates",
+                "20",
+                "--method",
+                "twostage",
+                "--out",
+                str(plan_md),
+            ]
+        )
+        == 0
+    )
+    assert "Wrote plan to" in capsys.readouterr().out
+    assert "# Audit size plan" in plan_md.read_text(encoding="utf-8")
+
+    assert main(["plan", str(corpus_path)]) == 2
+    assert "exactly one of --labels" in capsys.readouterr().err
+    assert main(["plan", str(corpus_path), "--assume-risk", "0.02", "--sizes", "ten"]) == 2
+    assert "comma separated list of integers" in capsys.readouterr().err
+    assert main(["plan", str(corpus_path), "--assume-risk", "0.02", "--sizes", "10,20"]) == 2
+    assert "exceeds" in capsys.readouterr().err
+
+    raw = pd.DataFrame(
+        {
+            "uuid": ["u1", "u2"],
+            "problem": ["p1", "p2"],
+            "answer": ["1", "2"],
+            "generations": [["g10", "g11"], ["g20", "g21"]],
+            "correctness_math_verify": [[True, False], [False, False]],
+            "correctness_llama": [[False, False], [True, False]],
+        }
+    )
+    raw_path = tmp_path / "raw.parquet"
+    raw.to_parquet(raw_path, index=False)
+    traces_path = tmp_path / "traces.csv"
+    assert (
+        main(["convert", "--format", "openr1", "--input", str(raw_path), "--out", str(traces_path)])
+        == 0
+    )
+    out = capsys.readouterr().out
+    assert "Wrote 4 traces from 2 prompts" in out and "2 accepted by the verifier, 50.0%" in out
+    converted = pd.read_csv(traces_path)
+    assert converted["trace_id"].tolist() == ["u1#0", "u1#1", "u2#0", "u2#1"]
+
+    labels_path = tmp_path / "labels.csv"
+    pd.DataFrame({"trace_id": ["u1#0", "u2#0"], "gold": [1, 0]}).to_csv(labels_path, index=False)
+    plugin_dir = tmp_path / "plugin"
+    assert (
+        main(
+            [
+                "certify",
+                str(traces_path),
+                "--labels",
+                str(labels_path),
+                "--method",
+                "plugin",
+                "--out",
+                str(plugin_dir),
+            ]
+        )
+        == 0
+    )
+    out = capsys.readouterr().out
+    assert "no risk guarantee" in out.lower()
+    plugin_cert = json.loads((plugin_dir / "certificate.json").read_text(encoding="utf-8"))
+    assert plugin_cert["method"] == "plugin" and plugin_cert["certified"] is None
+    assert any("point estimates" in w for w in plugin_cert["warnings"])
+
+    assert (
+        main(
+            [
+                "verify",
+                str(plugin_dir / "certificate.json"),
+                str(traces_path),
+                "--labels",
+                str(labels_path),
+            ]
+        )
+        == 0
+    )
+    out = capsys.readouterr().out
+    assert out.startswith("VALID") and "no guarantee claimed (plugin method)" in out
