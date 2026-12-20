@@ -428,7 +428,7 @@ def markdown_report(result: dict) -> str:
     )
     lines.append(
         f"- Corpus: {result['corpus']['n_prompts']:,} prompts, {result['corpus']['n_traces']:,} "
-        f"traces, {result['corpus']['n_accepted']:,} accepted ({result['corpus']['digest']})."
+        f"traces, {result['corpus']['n_accepted']:,} accepted (`{result['corpus']['digest']}`)."
     )
     lines.append("")
     lines.append("### Fixed population")
