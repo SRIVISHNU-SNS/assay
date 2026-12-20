@@ -273,15 +273,18 @@ The bounds are exact given the design, and the documentation is explicit about w
 | `examples/openr1/README.md` | The OpenR1-Math-220k demo, its numbers, proxy label caveat, and provenance. |
 | `validation/results/RESULTS.md` | Generated validation report for the certified rules, with setup, results, and limitations. |
 | `validation/results/JUDGE_RESULTS.md` | Generated validation report for judge screening under imperfect judges. |
-| `assets/brand/README.md` | Brand: the halftone mark and wordmark, palette, typography, asset list, and usage rules. |
+| `assets/brand/README.md` | Brand: the bracket-dot mark, serif wordmark, palette, typography, asset list, and usage rules. |
 | `CHANGELOG.md` | Release notes. |
 
 ## Brand
 
-The mark is a halftone plate: a wine tile carrying a 25-dot screen with an A
-cut clean through it. The README banner, marks, wordmark, favicon, and social
-preview are in `assets/brand/`, along with the source halftone image; see
-`assets/brand/README.md` for the palette, type, and usage rules.
+The mark is one halftone dot held low between two square brackets: one cell of
+the screen, kept between the bounds that make it a certificate. The wordmark
+is **assay** in Instrument Serif, outlined. The banner, marks, wordmark,
+favicon, avatar, brand sheet, and social preview are in `assets/brand/`, along
+with the source halftone image; see `assets/brand/README.md` for the palette,
+type, and usage rules. The same fullmark heads the docs, validation report,
+OpenR1 example, and contributing guide.
 
 ## Development
 
@@ -298,3 +301,10 @@ The test suite covers the statistics (including a brute-force coverage check and
 ## Citation and license
 
 If you use Assay in research, cite it with the metadata in `CITATION.cff`. Released under the Apache License 2.0; see `LICENSE`.
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/brand/logo-fullmark-reverse.svg">
+    <img src="assets/brand/logo-fullmark.svg" alt="Assay" width="200">
+  </picture>
+</p>

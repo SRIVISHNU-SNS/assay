@@ -1,30 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="Assay mark">
   <title>Assay mark</title>
-  <rect width="64" height="64" rx="13" fill="#6B1136"/>
-  <circle cx="14" cy="14" r="1.25" fill="#FFF6F3" fill-opacity="0.22"/>
-  <circle cx="23" cy="14" r="1.34" fill="#FFF6F3" fill-opacity="0.22"/>
-  <circle cx="32" cy="14" r="1.43" fill="#FFF6F3" fill-opacity="0.22"/>
-  <circle cx="41" cy="14" r="1.51" fill="#FFF6F3" fill-opacity="0.22"/>
-  <circle cx="50" cy="14" r="1.60" fill="#FFF6F3" fill-opacity="0.22"/>
-  <circle cx="14" cy="23" r="1.34" fill="#FFF6F3" fill-opacity="0.22"/>
-  <circle cx="23" cy="23" r="1.43" fill="#FFF6F3" fill-opacity="0.22"/>
-  <circle cx="32" cy="23" r="1.51" fill="#FFF6F3" fill-opacity="0.22"/>
-  <circle cx="41" cy="23" r="1.60" fill="#FFF6F3" fill-opacity="0.22"/>
-  <circle cx="50" cy="23" r="1.69" fill="#FFF6F3" fill-opacity="0.22"/>
-  <circle cx="14" cy="32" r="1.43" fill="#FFF6F3" fill-opacity="0.22"/>
-  <circle cx="23" cy="32" r="1.51" fill="#FFF6F3" fill-opacity="0.22"/>
-  <circle cx="32" cy="32" r="1.60" fill="#FFF6F3" fill-opacity="0.22"/>
-  <circle cx="41" cy="32" r="1.69" fill="#FFF6F3" fill-opacity="0.22"/>
-  <circle cx="50" cy="32" r="1.77" fill="#FFF6F3" fill-opacity="0.22"/>
-  <circle cx="14" cy="41" r="1.51" fill="#FFF6F3" fill-opacity="0.22"/>
-  <circle cx="23" cy="41" r="1.60" fill="#FFF6F3" fill-opacity="0.22"/>
-  <circle cx="32" cy="41" r="1.69" fill="#FFF6F3" fill-opacity="0.22"/>
-  <circle cx="41" cy="41" r="1.77" fill="#FFF6F3" fill-opacity="0.22"/>
-  <circle cx="50" cy="41" r="1.86" fill="#FFF6F3" fill-opacity="0.22"/>
-  <circle cx="14" cy="50" r="1.60" fill="#FFF6F3" fill-opacity="0.22"/>
-  <circle cx="23" cy="50" r="1.69" fill="#FFF6F3" fill-opacity="0.22"/>
-  <circle cx="32" cy="50" r="1.77" fill="#FFF6F3" fill-opacity="0.22"/>
-  <circle cx="41" cy="50" r="1.86" fill="#FFF6F3" fill-opacity="0.22"/>
-  <circle cx="50" cy="50" r="1.95" fill="#FFF6F3" fill-opacity="0.22"/>
-  <path d="M17 50 L32 14 L47 50 M23.8 37 H40.2" fill="none" stroke="#FFF6F3" stroke-width="6.2" stroke-linecap="butt" stroke-linejoin="miter"/>
+  <path d="M25.0 8.0H14.0V56.0H25.0" fill="none" stroke="#6B1136" stroke-width="7.5" stroke-linejoin="miter"/>
+  <path d="M39.0 8.0H50.0V56.0H39.0" fill="none" stroke="#6B1136" stroke-width="7.5" stroke-linejoin="miter"/>
+  <circle cx="32" cy="39.0" r="7.2" fill="#6B1136"/>
 </svg>
