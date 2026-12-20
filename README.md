@@ -1,6 +1,25 @@
-# Assay
+<p align="center">
+  <img src="assets/brand/banner.jpg" alt="Assay" width="820">
+</p>
 
-Risk certificates for machine-verified training data.
+<p align="center">
+  <strong>Risk certificates for machine-verified training data.</strong>
+</p>
+
+<p align="center">
+  <a href="#install">Install</a> ·
+  <a href="docs/audit-guide.md">Audit guide</a> ·
+  <a href="docs/methods.md">Methods</a> ·
+  <a href="docs/certificate-format.md">Certificate format</a> ·
+  <a href="examples/openr1/README.md">OpenR1 demo</a>
+</p>
+
+<p align="center">
+  <a href="https://github.com/SRIVISHNU-SNS/assay/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/SRIVISHNU-SNS/assay/ci.yml?branch=main&style=flat-square&labelColor=1C0911&color=6B1136" alt="CI status"></a>
+  <img src="https://img.shields.io/badge/license-Apache--2.0-6B1136?style=flat-square&labelColor=1C0911" alt="License: Apache 2.0">
+  <img src="https://img.shields.io/badge/python-3.10%2B-6B1136?style=flat-square&labelColor=1C0911" alt="Python 3.10 or newer">
+  <img src="https://img.shields.io/badge/status-alpha-6B1136?style=flat-square&labelColor=1C0911" alt="Status: alpha">
+</p>
 
 Rejection sampling is how a lot of reasoning training data gets made: generate several answers per prompt, keep the ones an automatic verifier accepts. The verifier is wrong on some of what it accepts, and its verdicts alone do not tell you how often. Assay is a Python library and command line tool for measuring that error with a small human audit and, under stated assumptions, certifying it.
 
@@ -254,7 +273,15 @@ The bounds are exact given the design, and the documentation is explicit about w
 | `examples/openr1/README.md` | The OpenR1-Math-220k demo, its numbers, proxy label caveat, and provenance. |
 | `validation/results/RESULTS.md` | Generated validation report for the certified rules, with setup, results, and limitations. |
 | `validation/results/JUDGE_RESULTS.md` | Generated validation report for judge screening under imperfect judges. |
+| `assets/brand/README.md` | Brand: the halftone mark and wordmark, palette, typography, asset list, and usage rules. |
 | `CHANGELOG.md` | Release notes. |
+
+## Brand
+
+The mark is a halftone plate: a wine tile carrying a 25-dot screen with an A
+cut clean through it. The README banner, marks, wordmark, favicon, and social
+preview are in `assets/brand/`, along with the source halftone image; see
+`assets/brand/README.md` for the palette, type, and usage rules.
 
 ## Development
 

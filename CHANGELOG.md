@@ -48,6 +48,12 @@ All notable changes to Assay are recorded in this file. The format follows
 - Tests for judge screening: label validation and digest, screened designs,
   one-shot and two-stage certificates, flagged-trace handling, verification,
   reporting, planning, precomputed screens, and the CLI flow.
+- Brand identity under `assets/brand/`: an outlined halftone-plate mark and
+  wordmark in light and reverse variants, a simplified `favicon.svg`, the
+  source halftone image, a README banner, and a social preview, with palette,
+  type, and usage notes in `assets/brand/README.md`. The README gains a
+  banner, tagline, links, and badges; the docs, validation, example, and
+  contributing READMEs gain a small fullmark header.
 
 ## [0.1.0] - 2026-12-20
 

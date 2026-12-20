@@ -1,3 +1,10 @@
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="../assets/brand/logo-fullmark-reverse.svg">
+    <img src="../assets/brand/logo-fullmark.svg" alt="Assay" width="170">
+  </picture>
+</p>
+
 # Running a gold audit
 
 This guide walks through a complete audit with the command line, from a trace

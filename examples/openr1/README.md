@@ -1,3 +1,10 @@
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="../../assets/brand/logo-fullmark-reverse.svg">
+    <img src="../../assets/brand/logo-fullmark.svg" alt="Assay" width="170">
+  </picture>
+</p>
+
 # OpenR1-Math-220k demo
 
 This is an end to end run of Assay on a slice of
