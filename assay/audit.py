@@ -206,6 +206,12 @@ class Design:
     allocation_per_stratum: dict[str, int] = field(default_factory=dict)
 
 
+def _split_looks(total: int, looks: int) -> list[int]:
+    """Split a stratum's label budget over looks as evenly as possible."""
+    base, rem = divmod(int(total), int(looks))
+    return [base + (1 if j < rem else 0) for j in range(int(looks))]
+
+
 def design_audit(
     corpus: Corpus,
     n: int,
@@ -220,6 +226,7 @@ def design_audit(
     seed_items: pd.DataFrame | None = None,
     n_seeds: int | None = None,
     judge_labels: pd.DataFrame | JudgeScreen | None = None,
+    looks: int | None = None,
 ) -> Design:
     """Draw a blinded stratified audit sample from the accepted traces.
 
@@ -251,11 +258,26 @@ def design_audit(
     allocation weights are the per-stratum judge-clean counts. The judge
     screen is recorded in `design.json` and does not change the sheet or key
     columns.
+
+    `looks` pre-registers a group-sequential audit with that many looks. The
+    audit sample is drawn exactly as before, then within each stratum the
+    sampled traces are randomly ordered and split into `looks` batches. The
+    private key gains a `look` column (1 through `looks`) and `ingest_labels`
+    carries it into the resolved labels. For every look k, the labels with
+    look <= k form a simple random sample without replacement of the same
+    size, so `run_sequential` can bound each look exactly. Neither the sheet
+    nor the rater packet changes: raters never see the look.
     """
     if n <= 0:
         raise AuditError("number of labels must be positive")
     if response_tail_chars < 0:
         raise AuditError("response_tail_chars must be nonnegative")
+    if looks is not None:
+        if isinstance(looks, bool) or not isinstance(looks, (int, np.integer)):
+            raise AuditError("looks must be a whole number")
+        looks = int(looks)
+        if looks < 1:
+            raise AuditError("looks must be positive")
 
     screen = screen_corpus(corpus, judge_labels) if judge_labels is not None else None
 
@@ -329,6 +351,8 @@ def design_audit(
     if corpus.has_group:
         key_cols.append("group")
     key_cols += ["K", "S", "stratum"]
+    if looks is not None:
+        key_cols.append("look")
 
     if alloc.sum() == 0 and n_plant == 0:
         meta = {
@@ -343,6 +367,8 @@ def design_audit(
             "blinded": True,
             "strata": [],
         }
+        if looks is not None:
+            meta["looks"] = int(looks)
         if screen is not None:
             meta["screening"] = screening_block(screen)
         meta.update(extra_meta or {})
@@ -351,6 +377,8 @@ def design_audit(
 
     if alloc.sum() == 0:
         sample = accepted.iloc[0:0].copy()
+        if looks is not None:
+            sample["_look"] = pd.Series(dtype=float)
     else:
         for j in range(len(target_idx)):
             k = int(alloc[j])
@@ -358,7 +386,16 @@ def design_audit(
                 continue
             pool = available[j].reset_index(drop=True)
             picked = rng.choice(len(pool), size=k, replace=False)
-            sampled_frames.append(pool.iloc[np.sort(picked)])
+            if looks is not None:
+                picked = rng.permutation(picked)
+                frame = pool.iloc[picked].copy().reset_index(drop=True)
+                look_values: list[int] = []
+                for look_no, count in enumerate(_split_looks(k, looks), start=1):
+                    look_values.extend([look_no] * count)
+                frame["_look"] = look_values
+            else:
+                frame = pool.iloc[np.sort(picked)]
+            sampled_frames.append(frame)
 
         sample = pd.concat(sampled_frames, ignore_index=True)
         order = rng.permutation(len(sample))
@@ -366,6 +403,8 @@ def design_audit(
 
     real_n = len(sample)
     sample = sample.assign(_is_seed=0, _seed_gold=np.nan)
+    if looks is not None and "_look" not in sample.columns:
+        sample["_look"] = np.nan
     if n_plant:
         picked_seeds = rng.choice(len(seed_pool), size=n_plant, replace=False)
         seed_rows = seed_pool.iloc[picked_seeds].copy().reset_index(drop=True)
@@ -373,6 +412,8 @@ def design_audit(
         seed_rows["prompt_id"] = seed_rows["trace_id"].to_numpy()
         seed_rows["_seed_gold"] = seed_rows.pop("gold").astype(int).to_numpy()
         seed_rows["_is_seed"] = 1
+        if looks is not None:
+            seed_rows["_look"] = np.nan
         combined = pd.concat([sample, seed_rows], ignore_index=True)
         combined = combined.iloc[rng.permutation(len(combined))].reset_index(drop=True)
         if combined["trace_id"].astype(str).duplicated().any():
@@ -432,6 +473,15 @@ def design_audit(
     key_data["K"] = k_values
     key_data["S"] = s_values
     key_data["stratum"] = strata_col
+    if looks is not None:
+        look_column: list[object] = []
+        for idx in range(len(combined)):
+            if is_seed[idx]:
+                look_column.append(None)
+            else:
+                value = combined["_look"].iloc[idx]
+                look_column.append(None if _is_blank(value) else int(value))
+        key_data["look"] = look_column
     key = pd.DataFrame(key_data)
     if n_plant:
         key["is_seed"] = is_seed.astype(int)
@@ -453,6 +503,8 @@ def design_audit(
         if screen is not None:
             row["n_accepted"] = int(screen.accepted_counts[i])
             row["n_flagged"] = int(screen.flagged_counts[i])
+        if looks is not None:
+            row["allocated_by_look"] = _split_looks(int(alloc[j]), looks)
         strata_meta.append(row)
     meta = {
         "stage": stage,
@@ -468,6 +520,8 @@ def design_audit(
         "blinded": True,
         "strata": strata_meta,
     }
+    if looks is not None:
+        meta["looks"] = int(looks)
     if n_plant:
         planted = [int(gold) for flag, gold in zip(is_seed, combined["_seed_gold"].tolist()) if flag]
         meta["seed_planting"] = {
@@ -491,8 +545,12 @@ wrong, so they need to be made independently and carefully.
 
 ## Files
 
-- `sheet.csv`: one row per item. Fill in `rater_label`, and optionally
-  `confidence` (`high`, `medium`, `low`) and `notes`.
+- `rater.html`: open this in any browser (double-click; it works offline). It
+  shows one item at a time, saves your work in the browser, and exports
+  `sheet.csv` when you are done. This is the easiest way to label.
+- `sheet.csv`: the same items as a spreadsheet, one row per item. Fill in
+  `rater_label`, and optionally `confidence` (`high`, `medium`, `low`) and
+  `notes`.
 - `responses/`: full response text for each item, named after its trace id.
   The sheet shows only the last part of each response.
 
@@ -543,7 +601,8 @@ choose `0` or `1`.
 
 When you are done, save the sheet as CSV, check that every row has a
 `rater_label`, and return it to the organizer without renaming or deleting
-trace ids.
+trace ids. If you used `rater.html`, click "Download sheet.csv" and return
+that file; it has exactly the columns the organizer expects.
 """
 
 
@@ -567,6 +626,11 @@ def write_design(design: Design, out_dir: str | Path) -> dict[str, str]:
         paths["responses"] = str(resp_dir)
     (out / "RATER_INSTRUCTIONS.md").write_text(RATER_INSTRUCTIONS, encoding="utf-8")
     paths["instructions"] = str(out / "RATER_INSTRUCTIONS.md")
+    # A self-contained offline rater app. It is an extra convenience file, so
+    # the returned path dictionary keeps its long-standing keys unchanged.
+    from assay.rater import rater_html
+
+    (out / "rater.html").write_text(rater_html(design), encoding="utf-8")
     return paths
 
 
@@ -796,6 +860,24 @@ def ingest_labels(
     to_real = dict(zip(sheet_ids, real_ids))
     to_sheet = dict(zip(real_ids, sheet_ids))
 
+    has_look = "look" in key.columns
+    look_map: dict[str, int] = {}
+    if has_look:
+        for i, (sheet_tid, flag, value) in enumerate(
+            zip(sheet_ids, seed_flags, key["look"].tolist())
+        ):
+            if flag:
+                continue
+            if _is_blank(value):
+                raise AuditError(f"key row {i} has no look value")
+            try:
+                number = float(value)
+            except (TypeError, ValueError) as exc:
+                raise AuditError(f"key row {i} has an invalid look {value!r}") from exc
+            if not np.isfinite(number) or number != int(number) or int(number) < 1:
+                raise AuditError(f"key row {i} has an invalid look {value!r}; expected a positive whole number")
+            look_map[sheet_tid] = int(number)
+
     a_map = _prepare_sheet(rater_a, "rater A", allowed_sheet)
     two_raters = rater_b is not None
     b_map = _prepare_sheet(rater_b, "rater B", allowed_sheet) if two_raters else {}
@@ -923,7 +1005,10 @@ def ingest_labels(
             unresolved.append((real_tid, reason))
             counts[f"excluded_{reason}"] += 1
             continue
-        rows.append({"trace_id": real_tid, "gold": int(gold), "source": source})
+        row = {"trace_id": real_tid, "gold": int(gold), "source": source}
+        if has_look:
+            row["look"] = int(look_map[sheet_tid])
+        rows.append(row)
 
     if unresolved and not allow_unresolved:
         preview_parts = []
@@ -940,9 +1025,12 @@ def ingest_labels(
             "or pass allow_unresolved=True to drop them and report how many were dropped."
         )
 
-    labels = pd.DataFrame(rows, columns=["trace_id", "gold", "source"])
+    label_columns = ["trace_id", "gold", "source"] + (["look"] if has_look else [])
+    labels = pd.DataFrame(rows, columns=label_columns)
     if len(labels):
         labels["gold"] = labels["gold"].astype(int)
+        if has_look:
+            labels["look"] = labels["look"].astype(int)
     kappa = cohen_kappa(kappa_pairs_a, kappa_pairs_b) if two_raters else None
     agreement = (
         sum(int(x == y) for x, y in zip(kappa_pairs_a, kappa_pairs_b)) / len(kappa_pairs_a)
@@ -1019,15 +1107,12 @@ def write_labels(labels: pd.DataFrame, path: str | Path) -> str:
     return str(p)
 
 
-def load_labels(path: str | Path) -> pd.DataFrame:
-    """Read a labels file and validate its columns and values."""
-    from assay.corpus import read_table
-
-    df = read_table(path)
+def validate_labels_frame(df: pd.DataFrame, source: str = "labels") -> pd.DataFrame:
+    """Validate and normalize a labels table read from any source."""
     if "trace_id" not in df.columns or "gold" not in df.columns:
-        raise AuditError(f"labels file {str(path)!r} must have trace_id and gold columns")
+        raise AuditError(f"labels file {source!r} must have trace_id and gold columns")
     if len(df) == 0:
-        raise AuditError(f"labels file {str(path)!r} has no rows")
+        raise AuditError(f"labels file {source!r} has no rows")
     ids = df["trace_id"].astype(str)
     if ids.duplicated().any():
         raise AuditError("labels file repeats trace ids")
@@ -1037,7 +1122,34 @@ def load_labels(path: str | Path) -> pd.DataFrame:
     out = pd.DataFrame({"trace_id": ids.to_numpy(), "gold": gold.astype(int).to_numpy()})
     if "source" in df.columns:
         out["source"] = df["source"].astype(str).to_numpy()
+    if "look" in df.columns:
+        looks = pd.to_numeric(df["look"], errors="coerce")
+        valid = looks.notna() & np.isfinite(looks) & (looks == np.floor(looks)) & (looks >= 1)
+        if not bool(valid.all()):
+            raise AuditError("look column must contain only positive whole numbers")
+        out["look"] = looks.astype(int).to_numpy()
     return out
+
+
+def load_labels(path: str | Path) -> pd.DataFrame:
+    """Read a labels file and validate its columns and values."""
+    from assay.corpus import read_table
+
+    df = read_table(path)
+    return validate_labels_frame(df, repr(str(path)))
+
+
+def look_digest(labels: pd.DataFrame) -> str:
+    """SHA-256 of the (trace_id, look) pairs in sorted order."""
+    import hashlib
+
+    if "look" not in labels.columns:
+        raise AuditError("labels have no look column")
+    pairs = sorted(zip(labels["trace_id"].astype(str), labels["look"].astype(int)))
+    h = hashlib.sha256()
+    for tid, look in pairs:
+        h.update(f"{tid}\t{look}\n".encode())
+    return "sha256:" + h.hexdigest()
 
 
 def labels_digest(labels: pd.DataFrame) -> str:

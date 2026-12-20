@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+import zipfile
 from pathlib import Path
 
 import numpy as np
@@ -24,6 +25,7 @@ from assay.audit import (
 from assay.certificate import (
     certificate_markdown,
     run_oneshot,
+    run_sequential,
     run_twostage,
     verify_certificate,
     write_certificate,
@@ -31,11 +33,17 @@ from assay.certificate import (
 from assay.corpus import CorpusError, load_corpus, read_table, stratum_label
 from assay.format import num, pct, table
 from assay.plan import pilot_assumed_risks, plan_audit, plan_markdown
+from assay.proof import PROOF_FILENAME, verify_proof_pack, write_proof_pack
 from assay.report import build_report
+from assay.studio import serve
 
 
-def _add_corpus_args(parser: argparse.ArgumentParser) -> None:
-    parser.add_argument("corpus", help="trace table: parquet, csv, tsv, jsonl, or json")
+def _add_corpus_args(parser: argparse.ArgumentParser, *, corpus_required: bool = True) -> None:
+    parser.add_argument(
+        "corpus",
+        nargs=None if corpus_required else "?",
+        help="trace table: parquet, csv, tsv, jsonl, or json",
+    )
     parser.add_argument("--prompt-col", default="prompt_id", help="column with the prompt id")
     parser.add_argument(
         "--trace-col",
@@ -47,6 +55,11 @@ def _add_corpus_args(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--problem-col", default="problem", help="optional text column for audit sheets")
     parser.add_argument("--reference-col", default="reference", help="optional reference answer column")
     parser.add_argument("--response-col", default="response", help="optional response text column")
+    parser.add_argument(
+        "--auto-columns",
+        action="store_true",
+        help="detect common column aliases (question, answer, source, uuid, ...) when a named column is absent",
+    )
 
 
 def _load_corpus(args):
@@ -59,6 +72,7 @@ def _load_corpus(args):
         problem_col=args.problem_col,
         reference_col=args.reference_col,
         response_col=args.response_col,
+        auto_columns=getattr(args, "auto_columns", False),
     )
 
 
@@ -140,6 +154,7 @@ def cmd_design(args) -> int:
         seed_items=seed_items,
         n_seeds=args.n_seeds,
         judge_labels=judge_labels,
+        looks=args.looks,
     )
     paths = write_design(design, args.out)
     print(
@@ -160,8 +175,14 @@ def cmd_design(args) -> int:
             f"({planting.get('n_correct', 0)} correct, {planting.get('n_wrong', 0)} wrong); "
             f"the sheet has {len(design.sheet)} rows in total."
         )
+    if design.meta.get("looks"):
+        print(
+            f"Sequential audit: {design.meta['looks']} pre-registered look(s); "
+            "the private key carries the look assignment for `assay ingest`."
+        )
     print("")
     print("Give the rater sheet.csv, the responses folder, and RATER_INSTRUCTIONS.md to the rater.")
+    print("A single-file offline rater app is also written to rater.html; it exports sheet.csv.")
     print("Keep key.csv private; it is only needed for `assay ingest`.")
     print("")
     sampled = design.key["stratum"].value_counts().to_dict()
@@ -207,6 +228,7 @@ def cmd_certify(args) -> int:
     corpus = _load_corpus(args)
     labels = load_labels(args.labels)
     judge_labels = _load_judge_labels(args)
+    pilot = None
     if args.method == "twostage":
         if not args.pilot_labels:
             raise AuditError("--method twostage needs --pilot-labels (the pilot sample that picks the rule)")
@@ -220,9 +242,32 @@ def cmd_certify(args) -> int:
             rule=args.rule,
             judge_labels=judge_labels,
         )
+    elif args.method == "sequential":
+        if args.pilot_labels:
+            raise AuditError("--pilot-labels is only used with --method twostage")
+        looks = args.looks
+        if looks is None:
+            if "look" not in labels.columns:
+                raise AuditError(
+                    "--method sequential needs --looks and labels with a look column "
+                    "(draw the design with `assay design --looks`)"
+                )
+            looks = int(labels["look"].max())
+        result = run_sequential(
+            corpus,
+            labels,
+            looks=looks,
+            budget=args.budget,
+            delta=args.delta,
+            rule=args.rule,
+            simultaneous=args.simultaneous,
+            judge_labels=judge_labels,
+        )
     else:
         if args.pilot_labels:
             raise AuditError("--pilot-labels is only used with --method twostage")
+        if args.looks is not None:
+            raise AuditError("--looks is only used with --method sequential")
         result = run_oneshot(
             corpus,
             labels,
@@ -234,30 +279,28 @@ def cmd_certify(args) -> int:
             judge_labels=judge_labels,
         )
     paths = write_certificate(result.certificate, args.out, result.keep)
+    proof = write_proof_pack(
+        Path(args.out) / PROOF_FILENAME,
+        result.certificate,
+        corpus,
+        labels,
+        pilot_labels=pilot,
+        judge_labels=judge_labels,
+        keep=result.keep,
+    )
     print(certificate_markdown(result.certificate), end="")
     print("")
     print(f"Certificate: {paths['certificate']}")
     print(f"Summary: {paths['summary']}")
     if "keep" in paths:
         print(f"Keep list: {paths['keep']}")
+    print(f"Proof pack: {proof}")
     return 0
 
 
-def cmd_verify(args) -> int:
-    cert_path = Path(args.certificate)
-    if not cert_path.exists():
-        raise CorpusError(f"certificate not found: {cert_path}")
-    cert = json.loads(cert_path.read_text(encoding="utf-8"))
-    corpus = _load_corpus(args)
-    labels = load_labels(args.labels) if args.labels else None
-    pilot = load_labels(args.pilot_labels) if args.pilot_labels else None
-    keep = read_table(args.keep) if args.keep else None
-    judge_labels = _load_judge_labels(args)
-    result = verify_certificate(
-        cert, corpus, labels, pilot_labels=pilot, keep=keep, judge_labels=judge_labels
-    )
+def _print_verification(cert: dict, ok: bool, problems: list[str], notes: list[str]) -> int:
     params = cert.get("parameters", {}) if isinstance(cert, dict) else {}
-    if result.ok:
+    if ok:
         decision = cert.get("decision", {})
         bound = decision.get("risk_upper_bound")
         budget = params.get("budget")
@@ -268,15 +311,49 @@ def cmd_verify(args) -> int:
             print(f"  upper bound: {num(bound)} against budget {num(budget)}")
         elif cert.get("method") == "plugin":
             print("  no guarantee claimed (plugin method)")
-        for note in result.notes:
+        for note in notes:
             print(f"  note: {note}")
         return 0
     print("INVALID")
-    for problem in result.problems:
+    for problem in problems:
         print(f"  - {problem}")
-    for note in result.notes:
+    for note in notes:
         print(f"  note: {note}")
     return 1
+
+
+def cmd_verify(args) -> int:
+    cert_path = Path(args.certificate)
+    if not cert_path.exists():
+        raise CorpusError(f"certificate not found: {cert_path}")
+    is_proof = cert_path.suffix.lower() == ".assay"
+    if not is_proof and args.corpus is None:
+        try:
+            is_proof = zipfile.is_zipfile(cert_path)
+        except OSError:
+            is_proof = False
+    if is_proof:
+        proof_result = verify_proof_pack(cert_path)
+        return _print_verification(
+            proof_result.certificate or {},
+            proof_result.ok,
+            proof_result.problems,
+            proof_result.notes,
+        )
+    if args.corpus is None:
+        raise CorpusError(
+            "give a corpus table to verify a certificate, or pass a .assay proof pack to verify offline"
+        )
+    cert = json.loads(cert_path.read_text(encoding="utf-8"))
+    corpus = _load_corpus(args)
+    labels = load_labels(args.labels) if args.labels else None
+    pilot = load_labels(args.pilot_labels) if args.pilot_labels else None
+    keep = read_table(args.keep) if args.keep else None
+    judge_labels = _load_judge_labels(args)
+    result = verify_certificate(
+        cert, corpus, labels, pilot_labels=pilot, keep=keep, judge_labels=judge_labels
+    )
+    return _print_verification(cert, result.ok, result.problems, result.notes)
 
 
 def cmd_plan(args) -> int:
@@ -331,6 +408,16 @@ def cmd_convert(args) -> int:
     return 0
 
 
+def cmd_studio(args) -> int:
+    serve(
+        workdir=args.workdir,
+        host=args.host,
+        port=args.port,
+        open_browser=not args.no_browser,
+    )
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="assay",
@@ -377,6 +464,11 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--pilot-labels", help="pilot labels file; used with --for-cert")
     p.add_argument("--budget", type=float, default=0.05, help="budget used to pick the pilot rule (with --for-cert)")
     p.add_argument("--rule", choices=["threshold", "ranked"], default="threshold")
+    p.add_argument(
+        "--looks",
+        type=int,
+        help="pre-register a group-sequential audit with this many looks; the key gains a look column",
+    )
     p.set_defaults(handler=cmd_design)
 
     p = sub.add_parser("ingest", help="resolve rater sheets into a labels file")
@@ -404,21 +496,32 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p.add_argument(
         "--method",
-        choices=["certified", "twostage", "plugin"],
+        choices=["certified", "twostage", "plugin", "sequential"],
         default="certified",
-        help="certified: one audit and simultaneous exact bounds; twostage: pilot picks the rule, fresh audit certifies it; plugin: point estimates only",
+        help="certified: one audit and simultaneous exact bounds; twostage: pilot picks the rule, fresh audit certifies it; sequential: pre-registered looks with early stopping; plugin: point estimates only",
     )
     p.add_argument("--rule", choices=["threshold", "ranked"], default="threshold")
     p.add_argument("--budget", type=float, default=0.05)
     p.add_argument("--delta", type=float, default=0.1)
     p.add_argument("--simultaneous", choices=["bonferroni", "sidak"], default="bonferroni")
+    p.add_argument(
+        "--looks",
+        type=int,
+        help="number of pre-registered looks for --method sequential (default: the largest look in the labels)",
+    )
     p.add_argument("--out", required=True, help="directory for certificate.json, certificate.md, and keep.csv")
     p.set_defaults(handler=cmd_certify)
 
-    p = sub.add_parser("verify", help="recompute a certificate from the corpus and labels")
-    p.add_argument("certificate", help="certificate.json written by `assay certify`")
-    _add_corpus_args(p)
-    p.add_argument("--labels", required=True, help="labels file; the certification audit for twostage")
+    p = sub.add_parser(
+        "verify",
+        help="recompute a certificate from the corpus and labels, or verify a .assay proof pack offline",
+    )
+    p.add_argument(
+        "certificate",
+        help="certificate.json written by `assay certify`, or a self-contained proof.assay pack",
+    )
+    _add_corpus_args(p, corpus_required=False)
+    p.add_argument("--labels", help="labels file; the certification audit for twostage")
     p.add_argument("--pilot-labels", help="pilot labels file for a twostage certificate")
     p.add_argument(
         "--judge-labels",
@@ -455,6 +558,13 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--out", required=True, help="output trace table (parquet, jsonl, or csv)")
     p.add_argument("--limit", type=int, help="only convert the first N rows (for a quick look)")
     p.set_defaults(handler=cmd_convert)
+
+    p = sub.add_parser("studio", help="open a zero-setup local browser workbench on 127.0.0.1")
+    p.add_argument("--workdir", default="assay-studio", help="folder for Studio uploads, designs, and results")
+    p.add_argument("--host", default="127.0.0.1", help="bind address (default 127.0.0.1, local only)")
+    p.add_argument("--port", type=int, default=8765, help="port to listen on (default 8765; 0 picks a free port)")
+    p.add_argument("--no-browser", action="store_true", help="do not open a browser window automatically")
+    p.set_defaults(handler=cmd_studio)
     return parser
 
 

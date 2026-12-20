@@ -31,7 +31,7 @@ import numpy as np
 import pandas as pd
 
 from assay._version import __version__
-from assay.audit import AuditError, labels_digest
+from assay.audit import AuditError, labels_digest, look_digest
 from assay.certify import (
     RULES,
     AuditCounts,
@@ -46,7 +46,7 @@ from assay.judge import JudgeScreen, screen_corpus, screening_block
 from assay.stats import hypergeom_upper, jeffreys_rate, weighted_mean
 
 CERT_SCHEMA = "assay.certificate/v1"
-METHODS = ("oneshot_cp", "plugin", "twostage_cp")
+METHODS = ("oneshot_cp", "plugin", "twostage_cp", "sequential_cp")
 
 
 def _now() -> str:
@@ -359,6 +359,208 @@ def _warnings_for_audit(
             "retained pool exceeds the budget is not controlled."
         )
     return warnings
+
+
+def _parse_looks(labels: pd.DataFrame, looks: int) -> np.ndarray:
+    """Validate the look column of sequential labels and return integers."""
+    if "look" not in labels.columns:
+        raise ValueError(
+            "sequential labels need a look column; draw the design with looks=... "
+            "or `assay design --looks`"
+        )
+    raw = pd.to_numeric(labels["look"], errors="coerce")
+    array = raw.to_numpy(dtype=float)
+    valid = np.isfinite(array) & (array == np.floor(array)) & (array >= 1) & (array <= looks)
+    if not bool(valid.all()):
+        bad = labels.loc[~valid, "look"].drop_duplicates().tolist()[:5]
+        raise ValueError(
+            f"look values must be whole numbers from 1 to {looks}; found {bad!r}"
+        )
+    return array.astype(int)
+
+
+def run_sequential(
+    corpus: Corpus,
+    labels: pd.DataFrame,
+    *,
+    looks: int,
+    budget: float,
+    delta: float,
+    rule: str = "threshold",
+    simultaneous: str = "bonferroni",
+    judge_labels: pd.DataFrame | JudgeScreen | None = None,
+) -> RunResult:
+    """Group-sequential certified audit with pre-registered looks.
+
+    The audit has `looks` pre-registered looks. Labels carry a `look` column
+    from 1 to `looks`, produced by a nested design: within each stratum the
+    traces with look <= k are a simple random sample without replacement for
+    every k. At look k the cumulative labels (look <= k) are used to compute
+    simultaneous exact bounds over strata, each at level delta / looks, so by
+    a union bound over all looks and strata the bounds hold simultaneously
+    with probability at least 1 - delta. The procedure stops at the first
+    look whose chosen rule fits the budget; if no look does, nothing is
+    certified. Reporting the first certifying look (instead of peeking
+    freely) is what keeps the guarantee exact while saving labels when the
+    audit is already clean early.
+    """
+    if isinstance(looks, bool) or not isinstance(looks, (int, np.integer)):
+        raise ValueError("looks must be a whole number")
+    looks = int(looks)
+    if looks < 1:
+        raise ValueError("looks must be positive")
+    if rule not in RULES:
+        raise ValueError(f"rule must be one of {RULES}")
+    _check_budget_delta(budget, delta)
+
+    screen = screen_corpus(corpus, judge_labels) if judge_labels is not None else None
+    look_array = _parse_looks(labels, looks)
+    alpha_per_look = delta / looks
+    history: list[dict] = []
+    stopping = None
+    final_counts = None
+    final_choice = None
+    final_upper = None
+    final_alpha = None
+    final_estimates = None
+
+    for k in range(1, looks + 1):
+        cumulative = labels.loc[look_array <= k].reset_index(drop=True)
+        if len(cumulative) == 0:
+            raise ValueError(f"no labels have look <= {k}; look 1 needs at least one label")
+        counts = audit_counts(corpus, cumulative, screen=screen)
+        estimates = plugin_scores(counts)
+        upper, alpha = simultaneous_bounds(counts, alpha_per_look, simultaneous)
+        choice = choose_rule(counts, upper, budget, rule)
+        feasible = choice["chosen"] is not None
+        bound = float(choice["risk_score"]) if feasible else None
+        is_certified = bool(feasible and bound <= budget + 1e-12)
+        decision = _decision_block(counts, choice, estimates, bound, keep_digest_value=None)
+        entry = {
+            "look": k,
+            "new_labels": int((look_array == k).sum()),
+            "n_labels": int(counts.n_labels),
+            "n_wrong": int(counts.n_wrong),
+            "decision": decision,
+            "certified": is_certified,
+            "stopped": is_certified,
+        }
+        history.append(entry)
+        final_counts, final_choice, final_upper, final_alpha, final_estimates = (
+            counts,
+            choice,
+            upper,
+            alpha,
+            estimates,
+        )
+        if is_certified:
+            stopping = k
+            break
+
+    assert final_counts is not None and final_choice is not None
+    assert final_upper is not None and final_alpha is not None and final_estimates is not None
+    warnings: list[str] = []
+    warnings.extend(_warnings_for_audit(final_counts, final_choice, method="certified", screen=screen))
+    decision = history[-1]["decision"]
+    if stopping is not None:
+        certified = True
+        kept_keys = [final_counts.keys[i] for i in np.flatnonzero(final_choice["mask"])]
+        keep, keep_hash = _keep_and_digest(corpus, kept_keys, screen=screen)
+        decision["keep_digest"] = keep_hash
+        history[-1]["decision"]["keep_digest"] = keep_hash
+        bound = float(decision["risk_upper_bound"])
+        if stopping < looks:
+            warnings.append(
+                f"The audit stopped at look {stopping} of {looks}; labels in later looks were not used."
+            )
+        if screen is None:
+            scope = "realized retained pool, given this corpus and the sequential audit labels"
+            statement = (
+                f"With probability at least {1.0 - delta:.2f}, at most {pct(bound, 2)} of the "
+                f"retained traces are wrong (the budget was {pct(budget, 2)}). The audit had "
+                f"{looks} pre-registered look(s) with equal alpha spending (delta/{looks} per look) "
+                f"and stopped at look {stopping}, the first look whose chosen set met the budget. "
+                "The guarantee covers the pool actually kept from this corpus. It rests on two "
+                "assumptions: the audit labels are correct gold labels, and they were collected on "
+                "a probability sample of each stratum (as `assay design` draws) nested across looks."
+            )
+        else:
+            scope = (
+                "realized retained judge-clean pool, given this corpus, the judge labels, and the "
+                "sequential audit labels"
+            )
+            statement = (
+                f"With probability at least {1.0 - delta:.2f}, at most {pct(bound, 2)} of the "
+                f"retained judge-clean traces are wrong (the budget was {pct(budget, 2)}). The "
+                f"judge labels (digest {screen.digest}) were fixed before the audit sample was "
+                f"drawn. The audit had {looks} pre-registered look(s) with equal alpha spending "
+                f"(delta/{looks} per look) and stopped at look {stopping}, the first look whose "
+                "chosen set met the budget. The guarantee covers the pool actually kept from this "
+                "corpus. It rests on two assumptions: the audit labels are correct gold labels, "
+                "and they were collected on a probability sample of the judge-clean traces in each "
+                "stratum nested across looks; no assumption is made about the judge's accuracy."
+            )
+        guarantee = {
+            "confidence": 1.0 - delta,
+            "budget": budget,
+            "risk_bound": bound,
+            "scope": scope,
+            "statement": statement,
+        }
+    else:
+        certified = False
+        keep, keep_hash, guarantee = None, None, None
+        decision = _decision_block(
+            final_counts, final_choice, final_estimates,
+            float(final_choice["risk_score"]) if final_choice["chosen"] is not None else None,
+            keep_digest_value=None,
+        )
+        history[-1]["decision"] = dict(decision)
+        warnings.append(
+            f"No look certified at budget {pct(budget, 2)} after {looks} look(s). "
+            "Nothing is retained; audit more traces or raise the budget."
+        )
+
+    strata = _strata_block(final_counts, upper=final_upper, alpha=final_alpha, screen=screen)
+    cert = {
+        "schema": CERT_SCHEMA,
+        "assay_version": __version__,
+        "created_at": _now(),
+        "method": "sequential_cp",
+        "certified": certified,
+        "corpus": _corpus_block(corpus),
+        "parameters": {
+            "budget": budget,
+            "delta": delta,
+            "rule": rule,
+            "simultaneous": simultaneous,
+            "looks": looks,
+            "alpha_spending": "equal",
+        },
+        "audit": {
+            "labels_digest": labels_digest(labels),
+            "n_labels": int(len(labels)),
+            "look_digest": look_digest(labels),
+        },
+    }
+    if screen is not None:
+        cert["screening"] = screening_block(screen)
+    cert.update(
+        {
+            "strata": strata,
+            "sequential": {
+                "n_looks": looks,
+                "alpha_per_look": alpha_per_look,
+                "stopping_look": stopping,
+                "history": history,
+            },
+            "pilot": None,
+            "decision": decision,
+            "guarantee": guarantee,
+            "warnings": warnings,
+        }
+    )
+    return RunResult(certificate=cert, keep=keep, counts=final_counts, choice=final_choice)
 
 
 def run_twostage(
@@ -679,6 +881,49 @@ def certificate_markdown(cert: dict) -> str:
         lines.append("")
         lines.append(cert["guarantee"]["statement"])
         lines.append("")
+    if method == "sequential_cp" and cert.get("sequential") is not None:
+        seq = cert["sequential"]
+        lines.append("## Sequential looks")
+        lines.append("")
+        stop_text = str(seq["stopping_look"]) if seq["stopping_look"] is not None else "none"
+        lines.append(
+            f"Pre-registered looks: {seq['n_looks']}; equal alpha spending "
+            f"(delta/{seq['n_looks']} = {seq['alpha_per_look']:.4g} per look); "
+            f"stopping look: {stop_text}."
+        )
+        lines.append("")
+        seq_rows = []
+        for entry in seq["history"]:
+            d = entry["decision"]
+            bound_text = (
+                pct(d["risk_upper_bound"], 2)
+                if d.get("risk_upper_bound") is not None
+                else "n/a"
+            )
+            if entry.get("stopped"):
+                outcome = "certified, stopped"
+            elif d.get("rule") is None:
+                outcome = "no feasible set"
+            else:
+                outcome = "over budget"
+            seq_rows.append(
+                [
+                    str(entry["look"]),
+                    str(entry["new_labels"]),
+                    str(entry["n_labels"]),
+                    str(entry["n_wrong"]),
+                    f"{int(d.get('n_retained', 0)):,}",
+                    bound_text,
+                    outcome,
+                ]
+            )
+        lines.append(
+            table(
+                ["Look", "New labels", "Cumulative", "Wrong", "Retained", "Risk bound", "Outcome"],
+                seq_rows,
+            )
+        )
+        lines.append("")
     if method == "twostage_cp" and cert["pilot"] is not None:
         pilot = cert["pilot"]
         lines.append("## Pilot audit")
@@ -865,6 +1110,11 @@ def verify_certificate(
     if method == "twostage_cp" and pilot_labels is None:
         problems.append("pilot_labels: this certificate needs the pilot labels to verify")
         return Verification(False, problems, notes)
+    if method == "sequential_cp" and "look" not in labels.columns:
+        problems.append(
+            "labels: this sequential certificate cannot be verified without the look column"
+        )
+        return Verification(False, problems, notes)
     has_screening = "screening" in cert
     if has_screening and judge_labels is None:
         problems.append(
@@ -907,6 +1157,17 @@ def verify_certificate(
                 rule=rule,
                 judge_labels=judge_labels,
             )
+        elif method == "sequential_cp":
+            result = run_sequential(
+                corpus,
+                labels,
+                looks=int(params["looks"]),
+                budget=budget,
+                delta=delta,
+                rule=rule,
+                simultaneous=params.get("simultaneous", "bonferroni"),
+                judge_labels=judge_labels,
+            )
         elif method == "oneshot_cp":
             result = run_oneshot(
                 corpus,
@@ -942,6 +1203,11 @@ def verify_certificate(
         actual_pilot = cert.get("pilot") or {}
         if actual_pilot.get("labels_digest") != expected["pilot"]["labels_digest"]:
             problems.append("pilot_labels: the pilot labels file does not match the digest in the certificate")
+    if method == "sequential_cp":
+        if actual_audit.get("look_digest") != expected["audit"].get("look_digest"):
+            problems.append(
+                "labels: the look assignments do not match the look digest in the certificate"
+            )
     if "screening" in expected:
         actual_screen = cert.get("screening")
         if not isinstance(actual_screen, dict):
@@ -962,7 +1228,10 @@ def verify_certificate(
     ]
     if "screening" in expected:
         checked_top.append("screening")
-    checked_top += ["strata", "pilot", "decision", "guarantee"]
+    checked_top += ["strata"]
+    if "sequential" in expected:
+        checked_top.append("sequential")
+    checked_top += ["pilot", "decision", "guarantee"]
     for key in checked_top:
         if key not in cert:
             problems.append(f"{key}: missing")
@@ -976,10 +1245,17 @@ def verify_certificate(
             f"Certificate was produced by assay {cert.get('assay_version')}; recomputed with {__version__}."
         )
 
-    if cert.get("certified") is True and method in ("oneshot_cp", "twostage_cp"):
+    if cert.get("certified") is True and method in ("oneshot_cp", "twostage_cp", "sequential_cp"):
         bound = expected["decision"]["risk_upper_bound"]
         if bound is None or bound > budget + 1e-12:
             problems.append("guarantee: certified is true but the recomputed bound exceeds the budget")
+    if method == "sequential_cp" and isinstance(cert.get("sequential"), dict):
+        stopping = expected["sequential"].get("stopping_look")
+        if stopping is not None:
+            notes.append(
+                f"Sequential certificate: {expected['sequential']['n_looks']} pre-registered "
+                f"look(s), stopped at look {stopping}."
+            )
     if "screening" in expected:
         notes.append(
             "Certificate is judge-screened: the guarantee covers the retained judge-clean pool; "

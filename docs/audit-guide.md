@@ -14,9 +14,11 @@ table to a verified certificate. The short version is:
 report -> plan -> design -> label -> ingest -> certify -> verify
 ```
 
-If a cheap automatic judge screens accepted traces before the human audit, add
-`--judge-labels judge.csv` to `report`, `plan`, `design`, `certify`, and
-`verify`; section 3 covers the file format and what changes.
+The same workflow is available in one local browser page with `assay studio`;
+section 8 covers Studio. If a cheap automatic judge screens accepted traces
+before the human audit, add `--judge-labels judge.csv` to `report`, `plan`,
+`design`, `certify`, and `verify`; section 3 covers the file format and what
+changes.
 
 The commands below use a file called `corpus.parquet`. Any table format
 parquet, csv, tsv, jsonl, or json, works for every command that takes a
@@ -39,6 +41,27 @@ A trace table has one row per generated trace:
 from the rows; do not supply them. Traces with a false verdict remain in the
 table but never enter a stratum or an audit. Every accepted trace is one unit
 of the pool.
+
+If your table uses common aliases instead of the canonical names, add
+`--auto-columns` to any command that reads the corpus, or pass
+`auto_columns=True` to `load_traces` / `load_corpus`. Detection is
+case-insensitive and fills only canonical columns that are absent using common
+aliases:
+
+| Canonical role | Example aliases |
+|---|---|
+| `trace_id` | `trace`, `id`, `row_id`, `example_id`, `sample_id` |
+| `prompt_id` | `prompt`, `question_id`, `problem_id`, `pid`, `uuid` |
+| `verdict` | `accepted`, `is_correct`, `correct`, `passed`, `pass`, `verifier_verdict`, `ok` |
+| `group` | `source`, `dataset`, `category`, `domain`, `topic` |
+| `problem` | `question`, `prompt_text`, `input`, `query` |
+| `reference` | `answer`, `gold_answer`, `reference_answer`, `ground_truth`, `target` |
+| `response` | `generation`, `output`, `completion`, `model_response`, `model_output` |
+
+Each column is used for at most one role. With no flag, the loader still uses
+the explicit canonical column names only. `detect_columns(columns)` returns
+the guessed mapping in Python, and Studio shows the detected columns after
+every corpus upload.
 
 For OpenR1-Math-220k parquet shards:
 
@@ -88,10 +111,21 @@ assay design corpus.parquet --n 400 --allocation proportional --seed 2026 --out 
 | File | Audience | Contents |
 |---|---|---|
 | `sheet.csv` | rater | `trace_id` (an 8 character random blind id), `problem`, `reference`, `response_tail`, `response_file`, and empty `rater_label`, `confidence`, `notes` columns. |
+| `rater.html` | rater | Single-file offline rater app with the same blinded items. Open it in a browser; it saves progress locally and exports a completed `sheet.csv` for ingest. It contains only blind ids, prompts, references, and responses. |
 | `responses/<blind_id>.txt` | rater | Full response text for each sampled item. |
-| `RATER_INSTRUCTIONS.md` | rater | Label definitions and judging rules. |
-| `key.csv` | organizer only | Real `trace_id`, `blind_id`, `prompt_id`, optional `group`, `K`, `S`, `stratum`, plus `is_seed` and `seed_gold` when seed items are planted. Never send this to raters. |
-| `design.json` | organizer | Stage, corpus digest, seed, allocation, `n_sampled` audit items, `n_seeds`, a `seed_planting` summary when seeds are used, a `screening` summary when judge labels are used, and per-stratum weights, available traces, and allocated counts. |
+| `RATER_INSTRUCTIONS.md` | rater | Label definitions and judging rules, including how to use `rater.html`. |
+| `key.csv` | organizer only | Real `trace_id`, `blind_id`, `prompt_id`, optional `group`, `K`, `S`, `stratum`, plus `look` for a sequential design, and `is_seed` and `seed_gold` when seed items are planted. Never send this to raters. |
+| `design.json` | organizer | Stage, corpus digest, seed, allocation, `n_sampled` audit items, `n_seeds`, a `seed_planting` summary when seeds are used, a `screening` summary when judge labels are used, `looks` and per-stratum `allocated_by_look` for a sequential design, and per-stratum weights, available traces, and allocated counts. |
+
+`rater.html` is self-contained: it makes no network calls, needs no server, and
+does not carry `key.csv`, `K`, `S`, strata, real trace ids, or look assignments.
+Raters can label one item at a time with the mouse or keyboard (`1` correct,
+`0` wrong, `U` uncertain, arrows or `J`/`K` to move), add confidence and notes,
+and click "Download sheet.csv" when finished. Work autosaves in that browser's
+`localStorage`, so the same file and browser restore progress until the rater
+clears saved work. Studio packages `sheet.csv`, `rater.html`,
+`RATER_INSTRUCTIONS.md`, and `responses/` into `rater_packet.zip` without the
+private key.
 
 Sampling is a simple random sample without replacement of accepted traces
 within each stratum, independent across strata. `--allocation` picks how the
@@ -234,12 +268,58 @@ looking at human labels and reusing the same audit, and labeling flagged
 traces by hand and mixing them into the clean sample. Decide the judge and
 freeze its labels before `design`, and let `verify` check the digest.
 
+### Pre-registering sequential looks
+
+A sequential audit fixes the number of looks before any labels are seen:
+
+```
+assay design corpus.parquet --n 600 --allocation proportional --seed 2029 \
+    --looks 3 --out audit/sequential
+```
+
+`--looks K` draws the usual stratified sample, then randomly orders the sampled
+traces within each stratum and splits them into `K` batches as evenly as
+possible. `key.csv` gains a `look` column with values `1` through `K` for real
+audit items; seed items, if any, have a blank look and stay outside the resolved
+labels as usual. `design.json` records `looks` and `allocated_by_look` for each
+stratum. Neither `sheet.csv` nor `rater.html` changes: raters never see the
+look assignment. Because the batches are cut from a random order, the items
+with `look <= k` are a simple random sample without replacement within each
+stratum for every `k`.
+
+After ingest, `labels.csv` carries the look assignment from the private key.
+Certify with:
+
+```
+assay certify corpus.parquet --labels audit/sequential/labels.csv \
+    --method sequential --rule threshold --budget 0.05 --delta 0.10 \
+    --out results/sequential
+```
+
+`--looks` on `certify` is optional; without it, the largest look in the labels
+is used. Each look spends `delta / K` of the confidence budget and computes the
+same simultaneous exact bounds over strata within that look (Bonferroni or
+Sidak). A union bound over all `K` looks and the strata gives simultaneous
+coverage of every look's bounds with probability at least `1 - delta`. The
+procedure checks looks in order and stops at the first look whose chosen set
+meets the budget. If no look certifies, nothing is retained. The certificate
+records the stopping look and a history table; labels in later looks are not
+used once it stops. Judge screening works the same way: add `--judge-labels`
+to `design` and `certify`, and the guarantee covers the retained judge-clean
+pool.
+
+The pre-registration is part of the guarantee. Do not add looks after looking
+at labels, change the look assignments, or choose a later look's result over an
+earlier certifying one. `verify` checks both the labels digest and the look
+digest, so a changed assignment fails verification even when every label value
+is unchanged.
+
 ## 4. Collect labels
 
 For a certificate that will be used in a paper or a public claim, use two
 independent raters and adjudicate the disagreements. Give each rater only
-`sheet.csv`, `responses/`, and `RATER_INSTRUCTIONS.md`. A few rules that
-matter for the statistics:
+`rater.html` (or `sheet.csv` and `responses/`) and `RATER_INSTRUCTIONS.md`. A
+few rules that matter for the statistics:
 
 - Every sampled item needs a label. A rater may write `UNCERTAIN`, but it
   should be rare; persistent uncertainty is what adjudication is for.
@@ -248,7 +328,9 @@ matter for the statistics:
 - Do not judge with knowledge of the verifier's verdict or of the other
   rater's label. Guessing what the verifier said biases the audit toward
   agreement with it.
-- Keep the returned sheets unchanged. `assay ingest` reads them as CSV.
+- Keep the returned sheets unchanged. `assay ingest` reads them as CSV. If a
+  rater uses `rater.html`, the exported `sheet.csv` has the layout ingest
+  expects; do not edit its blind ids or row order.
 
 The `RATER_INSTRUCTIONS.md` file states these points for raters and defines
 the labels: `1` when the response's final answer is correct, `0` when it is

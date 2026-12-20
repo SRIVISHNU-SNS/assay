@@ -23,6 +23,71 @@ StratumKey = tuple[str | None, int, int]
 _TRUE_WORDS = {"1", "true", "yes", "y", "t", "pass", "passed", "accepted"}
 _FALSE_WORDS = {"0", "false", "no", "n", "f", "fail", "failed", "rejected"}
 
+# Common column names seen in rollout and evaluation tables. The first match in
+# each list wins, compared case-insensitively against the columns in the file.
+COLUMN_ALIASES: dict[str, tuple[str, ...]] = {
+    "trace_id": ("trace_id", "trace", "id", "row_id", "example_id", "sample_id"),
+    "prompt_id": ("prompt_id", "prompt", "question_id", "problem_id", "pid", "uuid"),
+    "verdict": (
+        "verdict",
+        "accepted",
+        "is_correct",
+        "correct",
+        "passed",
+        "pass",
+        "verifier_verdict",
+        "ok",
+    ),
+    "group": ("group", "source", "dataset", "category", "domain", "topic"),
+    "problem": ("problem", "question", "prompt_text", "input", "query"),
+    "reference": (
+        "reference",
+        "answer",
+        "gold_answer",
+        "reference_answer",
+        "ground_truth",
+        "target",
+    ),
+    "response": (
+        "response",
+        "generation",
+        "output",
+        "completion",
+        "model_response",
+        "model_output",
+    ),
+}
+
+
+def detect_columns(columns) -> dict[str, str | None]:
+    """Guess which table column plays each canonical role.
+
+    Returns a mapping from the canonical names ``trace_id``, ``prompt_id``,
+    ``verdict``, ``group``, ``problem``, ``reference``, and ``response`` to the
+    matching column name, or ``None`` when no alias is present. Columns are
+    matched case-insensitively, in alias priority order, and a column is used
+    for at most one role. Detection is a convenience for Studio and
+    ``--auto-columns``; the default loader still uses the explicit names.
+    """
+    by_lower: dict[str, str] = {}
+    for name in columns:
+        key = str(name).strip().lower()
+        if key not in by_lower:
+            by_lower[key] = str(name)
+    found: dict[str, str | None] = {}
+    used: set[str] = set()
+    for canonical, aliases in COLUMN_ALIASES.items():
+        match = None
+        for alias in aliases:
+            candidate = by_lower.get(alias)
+            if candidate is not None and candidate not in used:
+                match = candidate
+                break
+        if match is not None:
+            used.add(match)
+        found[canonical] = match
+    return found
+
 
 class CorpusError(ValueError):
     """Raised when a trace table cannot be turned into a usable corpus."""
@@ -281,14 +346,45 @@ def load_traces(
     problem_col: str | None = "problem",
     reference_col: str | None = "reference",
     response_col: str | None = "response",
+    auto_columns: bool = False,
 ) -> pd.DataFrame:
     """Load a table and rename its columns to the canonical trace schema.
 
     If the trace id column is absent, ids are generated as "<prompt_id>#<j>"
     where j is the position of the trace inside its prompt in file order.
     Optional text columns are carried along when they exist.
+
+    With ``auto_columns=True``, any canonical column name that is missing from
+    the table falls back to :func:`detect_columns`, so tables that use common
+    aliases such as ``question``, ``answer``, ``source``, or ``uuid`` load
+    without hand-written column flags. The default is unchanged: explicit
+    column names only.
     """
     raw = read_table(path)
+    if auto_columns:
+        detected = detect_columns(raw.columns)
+        if prompt_col not in raw.columns and detected["prompt_id"] is not None:
+            prompt_col = detected["prompt_id"]
+        if verdict_col not in raw.columns and detected["verdict"] is not None:
+            verdict_col = detected["verdict"]
+        if (trace_col is None or trace_col not in raw.columns) and detected["trace_id"] is not None:
+            trace_col = detected["trace_id"]
+        if group_col is None and detected["group"] is not None:
+            group_col = detected["group"]
+        if problem_col is not None and problem_col not in raw.columns and detected["problem"] is not None:
+            problem_col = detected["problem"]
+        if (
+            reference_col is not None
+            and reference_col not in raw.columns
+            and detected["reference"] is not None
+        ):
+            reference_col = detected["reference"]
+        if (
+            response_col is not None
+            and response_col not in raw.columns
+            and detected["response"] is not None
+        ):
+            response_col = detected["response"]
     if prompt_col not in raw.columns:
         raise CorpusError(f"prompt column {prompt_col!r} not found; available columns: {list(raw.columns)}")
     if verdict_col not in raw.columns:

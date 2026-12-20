@@ -1,0 +1,675 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>assay · studio</title>
+<style>
+  :root {
+    --ink: #1C0911;
+    --wine: #6B1136;
+    --paper: #F7EEEA;
+    --bone: #FFF6F3;
+    --line: rgba(28, 9, 17, 0.16);
+    --muted: rgba(28, 9, 17, 0.62);
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; }
+  body {
+    background: var(--paper); color: var(--ink);
+    font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Arial, sans-serif;
+    line-height: 1.55;
+  }
+  header {
+    display: flex; align-items: baseline; justify-content: space-between; gap: 16px;
+    padding: 20px clamp(16px, 4vw, 48px); border-bottom: 1px solid var(--line);
+  }
+  .wordmark {
+    font-family: "Instrument Serif", Georgia, "Times New Roman", serif;
+    font-size: 30px; letter-spacing: -0.025em;
+  }
+  .wordmark .mark { color: var(--wine); margin-right: 2px; }
+  .wordmark .sub { color: var(--muted); font-size: 20px; letter-spacing: 0; }
+  .local { color: var(--muted); font-size: 13px; }
+  main { max-width: 1120px; margin: 0 auto; padding: 30px clamp(16px, 4vw, 48px) 80px; }
+  .hero { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(260px, 0.6fr); gap: 26px; align-items: end; margin-bottom: 28px; }
+  .hero h1 {
+    font-family: "Instrument Serif", Georgia, "Times New Roman", serif;
+    font-size: clamp(34px, 5vw, 54px); font-weight: 400; letter-spacing: -0.02em;
+    line-height: 1.05; margin: 0 0 12px;
+  }
+  .hero p { margin: 0; max-width: 62ch; color: var(--muted); }
+  .hero .badge { border: 1px solid var(--line); background: var(--bone); padding: 14px 16px; font-size: 13px; color: var(--muted); }
+  .steps { display: grid; gap: 18px; }
+  .card { background: var(--bone); border: 1px solid var(--line); padding: clamp(16px, 2.5vw, 28px); }
+  .card-head { display: flex; align-items: baseline; gap: 12px; margin-bottom: 14px; }
+  .step {
+    font-family: ui-monospace, Consolas, monospace; font-size: 12px; color: var(--bone);
+    background: var(--wine); padding: 2px 7px; letter-spacing: 0.04em;
+  }
+  .card h2 { font-size: 21px; margin: 0; font-weight: 600; letter-spacing: -0.01em; }
+  .card h2 .hint { font-weight: 400; color: var(--muted); font-size: 14px; }
+  .drop {
+    border: 1px dashed rgba(107, 17, 54, 0.45); background: var(--paper);
+    padding: 22px; text-align: center;
+  }
+  .drop.dragging { border-style: solid; background: rgba(107, 17, 54, 0.07); }
+  .drop input { display: none; }
+  .drop label { display: inline-block; cursor: pointer; font-weight: 600; color: var(--wine); }
+  .drop p { margin: 6px 0 0; color: var(--muted); font-size: 13px; }
+  .row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+  .grid2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+  .grid3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+  label.field { display: grid; gap: 5px; font-size: 13px; color: var(--muted); }
+  input, select {
+    font: inherit; color: var(--ink); background: var(--paper);
+    border: 1px solid var(--line); border-radius: 0; padding: 9px 10px; width: 100%;
+  }
+  input[type="checkbox"] { width: auto; }
+  .check { display: flex; gap: 8px; align-items: center; color: var(--muted); font-size: 13px; }
+  button, a.button {
+    font: inherit; display: inline-block; text-decoration: none; text-align: center;
+    border: 1px solid var(--ink); background: transparent; color: var(--ink);
+    border-radius: 0; padding: 9px 13px; cursor: pointer;
+  }
+  button:hover, a.button:hover { background: rgba(28, 9, 17, 0.06); }
+  button.primary { background: var(--wine); border-color: var(--wine); color: var(--bone); }
+  button.primary:hover { background: #57102c; }
+  button:disabled { opacity: 0.45; cursor: not-allowed; }
+  .toolbar { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+  .toolbar a.button { font-size: 13px; padding: 7px 10px; }
+  .status { min-height: 20px; color: var(--muted); font-size: 13px; margin-top: 8px; }
+  .status.error { color: var(--wine); }
+  .stats { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 10px; margin: 14px 0; }
+  .stat { border: 1px solid var(--line); background: var(--paper); padding: 10px 12px; }
+  .stat b { display: block; font-size: 20px; font-variant-numeric: tabular-nums; }
+  .stat span { color: var(--muted); font-size: 12px; }
+  .mono { font-family: ui-monospace, Consolas, monospace; font-size: 12.5px; color: var(--muted); word-break: break-all; }
+  table { width: 100%; border-collapse: collapse; font-size: 13.5px; }
+  th, td { text-align: left; padding: 7px 8px; border-bottom: 1px solid var(--line); }
+  th { color: var(--muted); font-weight: 600; }
+  pre.report {
+    background: var(--paper); border: 1px solid var(--line); padding: 14px;
+    overflow: auto; max-height: 44vh; white-space: pre-wrap; word-break: break-word;
+    font: 12.5px ui-monospace, SFMono-Regular, Consolas, monospace; margin: 12px 0 0;
+  }
+  .divider { border: 0; border-top: 1px solid var(--line); margin: 18px 0; }
+  .file-row { display: grid; grid-template-columns: minmax(180px, 0.5fr) minmax(0, 1fr) auto; gap: 10px; align-items: center; margin-top: 8px; }
+  .file-row .name { font-size: 13px; color: var(--muted); }
+  .file-row input[type="file"] { border: 0; background: transparent; padding: 0; }
+  .note { color: var(--muted); font-size: 13px; }
+  .warn { color: var(--wine); }
+  @media (max-width: 860px) {
+    .hero { grid-template-columns: 1fr; }
+    .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .grid2, .grid3 { grid-template-columns: 1fr; }
+    .file-row { grid-template-columns: 1fr; }
+  }
+</style>
+</head>
+<body>
+<header>
+  <div class="wordmark"><span class="mark">[•]</span> assay <span class="sub">studio</span></div>
+  <div class="local">Local only · 127.0.0.1 · files never leave this machine</div>
+</header>
+<main>
+  <section class="hero">
+    <div>
+      <h1>Corpus to certificate, in one page.</h1>
+      <p>Drop a trace table, draw a blinded audit with a ready-to-use rater app, ingest the returned sheet, and download a certificate plus a one-file proof pack. No setup, no upload to a service.</p>
+    </div>
+    <div class="badge">
+      The same library and CLI underneath. Studio writes ordinary Assay files, so any result can be reproduced later with <span class="mono">assay verify proof.assay</span>.
+    </div>
+  </section>
+
+  <div class="steps">
+    <section class="card">
+      <div class="card-head"><span class="step">01</span><h2>Corpus <span class="hint">— drop a trace table; columns are detected automatically</span></h2></div>
+      <div class="drop" id="corpus-drop">
+        <input type="file" id="corpus-file" accept=".parquet,.csv,.tsv,.jsonl,.ndjson,.json">
+        <label for="corpus-file">Choose a trace table</label>
+        <p>or drop it here · parquet, csv, tsv, jsonl, json</p>
+      </div>
+      <div class="status" id="corpus-status"></div>
+      <div id="corpus-body" hidden>
+        <div class="stats" id="corpus-stats"></div>
+        <div class="mono" id="corpus-columns"></div>
+        <div style="overflow:auto; margin-top:12px"><table id="corpus-strata"></table></div>
+        <div class="row" style="margin-top:14px">
+          <label class="field" style="width:130px">Budget
+            <input id="report-budget" type="number" min="0.001" max="0.999" step="0.001" value="0.05">
+          </label>
+          <label class="field" style="width:130px">Delta
+            <input id="report-delta" type="number" min="0.001" max="0.999" step="0.001" value="0.1">
+          </label>
+          <button id="report-button">View corpus report</button>
+        </div>
+        <pre class="report" id="report-box" hidden></pre>
+        <hr class="divider">
+        <div class="grid2">
+          <div>
+            <div class="file-row">
+              <span>Judge labels <span class="note">optional</span></span>
+              <input type="file" id="judge-file" accept=".parquet,.csv,.tsv,.jsonl,.ndjson,.json">
+              <span class="name" id="judge-name"></span>
+            </div>
+            <div class="status" id="judge-status"></div>
+          </div>
+          <div>
+            <div class="file-row">
+              <span>Seed items <span class="note">optional</span></span>
+              <input type="file" id="seed-file" accept=".parquet,.csv,.tsv,.jsonl,.ndjson,.json">
+              <span class="name" id="seed-name"></span>
+            </div>
+            <div class="status" id="seed-status"></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="card">
+      <div class="card-head"><span class="step">02</span><h2>Design <span class="hint">— a blinded sample and a rater packet</span></h2></div>
+      <div class="grid3">
+        <label class="field">Labels to request
+          <input id="design-n" type="number" min="1" value="200">
+        </label>
+        <label class="field">Allocation
+          <select id="design-allocation">
+            <option value="proportional">proportional</option>
+            <option value="equal">equal</option>
+            <option value="sqrt">sqrt</option>
+          </select>
+        </label>
+        <label class="field">Seed
+          <input id="design-seed" type="number" value="2026">
+        </label>
+        <label class="field">Response tail (chars)
+          <input id="design-tail" type="number" min="0" value="3000">
+        </label>
+        <label class="field">Sequential looks <span class="note">optional</span>
+          <input id="design-looks" type="number" min="1" placeholder="1, 2, 4…">
+        </label>
+        <label class="field">Pilot budget
+          <input id="design-budget" type="number" min="0.001" max="0.999" step="0.001" value="0.05">
+        </label>
+      </div>
+      <div class="row" style="margin-top:12px">
+        <label class="check"><input type="checkbox" id="design-for-cert"> draw a certification sample for a pilot rule</label>
+        <div class="file-row" style="flex:1; margin-top:0">
+          <span>Pilot labels</span>
+          <input type="file" id="pilot-file" accept=".parquet,.csv,.tsv,.jsonl,.ndjson,.json">
+          <span class="name" id="pilot-name"></span>
+        </div>
+      </div>
+      <div class="toolbar">
+        <button class="primary" id="design-button">Draw the audit</button>
+      </div>
+      <div class="status" id="design-status"></div>
+      <div id="design-body" hidden>
+        <hr class="divider">
+        <div class="stats" id="design-stats"></div>
+        <div class="mono" id="design-meta"></div>
+        <div class="toolbar" id="design-links"></div>
+        <p class="note warn">Send the rater packet or rater.html to the rater. Keep key.csv private; it is only needed for ingest.</p>
+      </div>
+    </section>
+
+    <section class="card">
+      <div class="card-head"><span class="step">03</span><h2>Ingest <span class="hint">— turn returned sheets into labels</span></h2></div>
+      <div class="file-row">
+        <span>Rater A sheet</span>
+        <input type="file" id="rater-a-file" accept=".csv,.parquet,.tsv">
+        <span class="name" id="rater-a-name"></span>
+      </div>
+      <div class="file-row">
+        <span>Rater B sheet <span class="note">optional</span></span>
+        <input type="file" id="rater-b-file" accept=".csv,.parquet,.tsv">
+        <span class="name" id="rater-b-name"></span>
+      </div>
+      <div class="file-row">
+        <span>Adjudication <span class="note">optional</span></span>
+        <input type="file" id="adjudication-file" accept=".csv,.parquet,.tsv">
+        <span class="name" id="adjudication-name"></span>
+      </div>
+      <div class="grid2" style="margin-top:12px">
+        <label class="field">UNCERTAIN means
+          <select id="ingest-uncertain">
+            <option value="wrong">wrong (conservative)</option>
+            <option value="correct">correct</option>
+            <option value="exclude">exclude</option>
+          </select>
+        </label>
+        <label class="check" style="align-self:end"><input type="checkbox" id="ingest-allow"> allow unresolved items (drop and report them)</label>
+      </div>
+      <div class="toolbar"><button class="primary" id="ingest-button">Resolve labels</button></div>
+      <div class="status" id="ingest-status"></div>
+      <div id="labels-body" hidden>
+        <hr class="divider">
+        <div class="stats" id="labels-stats"></div>
+        <div class="toolbar" id="labels-links"></div>
+        <pre class="report" id="ingest-report"></pre>
+      </div>
+    </section>
+
+    <section class="card">
+      <div class="card-head"><span class="step">04</span><h2>Certify <span class="hint">— bound the retained pool and pack the proof</span></h2></div>
+      <div class="grid3">
+        <label class="field">Method
+          <select id="cert-method">
+            <option value="certified">certified · one audit</option>
+            <option value="twostage">twostage · pilot + fresh audit</option>
+            <option value="sequential">sequential · early stopping</option>
+            <option value="plugin">plugin · no guarantee</option>
+          </select>
+        </label>
+        <label class="field">Budget
+          <input id="cert-budget" type="number" min="0.001" max="0.999" step="0.001" value="0.05">
+        </label>
+        <label class="field">Delta
+          <input id="cert-delta" type="number" min="0.001" max="0.999" step="0.001" value="0.1">
+        </label>
+        <label class="field">Rule
+          <select id="cert-rule">
+            <option value="threshold">threshold</option>
+            <option value="ranked">ranked</option>
+          </select>
+        </label>
+        <label class="field">Simultaneous
+          <select id="cert-simultaneous">
+            <option value="bonferroni">bonferroni</option>
+            <option value="sidak">sidak</option>
+          </select>
+        </label>
+        <label class="field">Sequential looks
+          <input id="cert-looks" type="number" min="1" placeholder="from design">
+        </label>
+      </div>
+      <div class="toolbar">
+        <button class="primary" id="certify-button">Certify</button>
+        <button id="verify-button">Verify current proof pack</button>
+      </div>
+      <div class="status" id="certify-status"></div>
+      <div id="result-body" hidden>
+        <hr class="divider">
+        <div class="stats" id="result-stats"></div>
+        <div class="toolbar" id="result-links"></div>
+        <pre class="report" id="result-report"></pre>
+      </div>
+      <pre class="report" id="verify-box" hidden></pre>
+    </section>
+
+    <section class="card">
+      <div class="card-head"><span class="step">05</span><h2>Verify a proof pack <span class="hint">— one file, offline</span></h2></div>
+      <div class="file-row">
+        <span>proof.assay</span>
+        <input type="file" id="proof-file" accept=".assay,.zip">
+        <span class="name" id="proof-name"></span>
+      </div>
+      <div class="toolbar"><button id="proof-verify-button">Verify this pack</button></div>
+      <div class="status" id="proof-status"></div>
+      <pre class="report" id="proof-box" hidden></pre>
+    </section>
+  </div>
+</main>
+<script>
+const $ = (id) => document.getElementById(id);
+let STATE = null;
+
+function setStatus(id, text, error) {
+  const node = $(id);
+  if (!node) return;
+  node.textContent = text || "";
+  node.classList.toggle("error", Boolean(error));
+}
+
+function clear(node) { while (node.firstChild) node.removeChild(node.firstChild); }
+
+function stat(label, value) {
+  const div = document.createElement("div");
+  div.className = "stat";
+  const b = document.createElement("b");
+  b.textContent = value;
+  const span = document.createElement("span");
+  span.textContent = label;
+  div.appendChild(b);
+  div.appendChild(span);
+  return div;
+}
+
+function renderStats(id, entries) {
+  const node = $(id);
+  clear(node);
+  for (const [label, value] of entries) node.appendChild(stat(label, value));
+}
+
+function addLinks(id, links, names) {
+  const node = $(id);
+  clear(node);
+  for (const [key, label] of Object.entries(names)) {
+    if (!links || !links[key]) continue;
+    const a = document.createElement("a");
+    a.className = "button";
+    a.href = links[key];
+    a.textContent = label;
+    node.appendChild(a);
+  }
+}
+
+function addTable(id, headers, rows) {
+  const table = $(id);
+  clear(table);
+  const thead = document.createElement("thead");
+  const hr = document.createElement("tr");
+  for (const text of headers) {
+    const th = document.createElement("th");
+    th.textContent = text;
+    hr.appendChild(th);
+  }
+  thead.appendChild(hr);
+  table.appendChild(thead);
+  const body = document.createElement("tbody");
+  for (const row of rows) {
+    const tr = document.createElement("tr");
+    for (const value of row) {
+      const td = document.createElement("td");
+      td.textContent = value;
+      tr.appendChild(td);
+    }
+    body.appendChild(tr);
+  }
+  table.appendChild(body);
+}
+
+async function post(path, body) {
+  const response = await fetch(path, {
+    method: "POST",
+    headers: {"Content-Type": "application/json"},
+    body: JSON.stringify(body || {}),
+  });
+  const data = await response.json().catch(() => ({error: response.statusText}));
+  if (!response.ok) throw new Error(data.error || "request failed");
+  return data;
+}
+
+async function uploadFile(kind, file) {
+  const response = await fetch(
+    "/api/upload?kind=" + encodeURIComponent(kind) + "&name=" + encodeURIComponent(file.name),
+    {method: "POST", body: file}
+  );
+  const data = await response.json().catch(() => ({error: response.statusText}));
+  if (!response.ok) throw new Error(data.error || "upload failed");
+  return data;
+}
+
+async function refresh() {
+  const response = await fetch("/api/state");
+  const data = await response.json();
+  if (!response.ok) throw new Error(data.error || "could not read state");
+  STATE = data;
+  render();
+  return data;
+}
+
+function render() {
+  if (!STATE) return;
+  const corpus = STATE.corpus;
+  $("corpus-body").hidden = !corpus;
+  if (corpus) {
+    renderStats("corpus-stats", [
+      ["prompts", corpus.n_prompts.toLocaleString()],
+      ["traces", corpus.n_traces.toLocaleString()],
+      ["accepted", corpus.n_accepted.toLocaleString()],
+      ["strata", String(corpus.strata.length)],
+      ["grouped", corpus.has_group ? "yes" : "no"],
+    ]);
+    const detected = STATE.columns || {};
+    const pairs = Object.entries(detected).filter(([, value]) => value);
+    $("corpus-columns").textContent =
+      "detected: " + (pairs.length ? pairs.map(([key, value]) => key + " ← " + value).join(" · ") : "none") +
+      " · digest " + corpus.digest;
+    addTable("corpus-strata", ["Stratum", "Accepted traces", "Prompts"],
+      corpus.strata.map((s) => [s.name, s.weight.toLocaleString(), s.prompts.toLocaleString()]));
+  }
+  $("judge-status").textContent = STATE.judge_labels ? "Judge labels loaded." : "";
+  $("seed-status").textContent = STATE.seed_items ? "Seed items loaded." : "";
+
+  $("design-body").hidden = !STATE.design;
+  if (STATE.design) {
+    const d = STATE.design;
+    renderStats("design-stats", [
+      ["sampled", String(d.n_sampled ?? 0)],
+      ["seeds", String(d.n_seeds ?? 0)],
+      ["stage", d.stage || "audit"],
+      ["allocation", d.allocation || ""],
+      ["looks", d.looks ? String(d.looks) : "—"],
+    ]);
+    $("design-meta").textContent = "seed " + d.seed + " · " + d.strata.length + " strata";
+    addLinks("design-links", d.links, {
+      rater_packet: "Rater packet (.zip)",
+      rater: "Rater app (.html)",
+      sheet: "sheet.csv",
+      key: "key.csv (private)",
+      instructions: "Rater instructions",
+      design_json: "design.json",
+    });
+  }
+
+  $("labels-body").hidden = !STATE.labels;
+  if (STATE.labels) {
+    renderStats("labels-stats", [
+      ["labels", STATE.labels.n_labels.toLocaleString()],
+      ["wrong", STATE.labels.n_wrong.toLocaleString()],
+      ["looks", STATE.labels.has_look ? String(STATE.labels.looks || "") : "—"],
+      ["left", (STATE.labels.n_labels - STATE.labels.n_wrong).toLocaleString()],
+    ]);
+    addLinks("labels-links", STATE.labels.links, {labels: "labels.csv"});
+    $("ingest-report").textContent = STATE.ingest_report || "";
+    $("ingest-report").hidden = !STATE.ingest_report;
+  }
+
+  $("result-body").hidden = !STATE.result;
+  if (STATE.result) {
+    const r = STATE.result;
+    renderStats("result-stats", [
+      ["method", r.method || ""],
+      ["certified", r.certified === true ? "yes" : (r.certified === false ? "no" : "—")],
+      ["retained", Number(r.n_retained || 0).toLocaleString()],
+      ["kept share", r.fraction_retained == null ? "—" : (100 * r.fraction_retained).toFixed(1) + "%"],
+      ["upper bound", r.risk_upper_bound == null ? "—" : (100 * r.risk_upper_bound).toFixed(2) + "%"],
+    ]);
+    addLinks("result-links", r.links, {
+      proof: "proof.assay",
+      summary: "certificate.md",
+      certificate: "certificate.json",
+      keep: "keep.csv",
+    });
+    $("result-report").textContent = r.markdown || "";
+  }
+}
+
+function showVerify(boxId, data) {
+  const box = $(boxId);
+  const lines = [data.ok ? "VALID" : "INVALID"];
+  if (data.method) lines.push("method: " + data.method);
+  if (data.certified != null) lines.push("certified: " + data.certified);
+  if (data.n_retained != null) lines.push("retained: " + Number(data.n_retained).toLocaleString());
+  if (data.risk_upper_bound != null) lines.push("upper bound: " + (100 * data.risk_upper_bound).toFixed(2) + "%");
+  if (data.problems && data.problems.length) {
+    lines.push("");
+    for (const problem of data.problems) lines.push("- " + problem);
+  }
+  if (data.notes && data.notes.length) {
+    lines.push("");
+    for (const note of data.notes) lines.push("note: " + note);
+  }
+  box.textContent = lines.join("\n");
+  box.hidden = false;
+}
+
+function wireUpload(inputId, kind, statusId, nameId) {
+  const input = $(inputId);
+  input.addEventListener("change", async () => {
+    const file = input.files && input.files[0];
+    if (!file) return;
+    if (nameId) $(nameId).textContent = file.name;
+    setStatus(statusId, "Uploading " + file.name + "…");
+    try {
+      const data = await uploadFile(kind, file);
+      setStatus(statusId, "Loaded " + file.name + ".");
+      if (kind === "corpus") {
+        const columns = data.columns || {};
+        const used = Object.entries(columns).filter(([, value]) => value)
+          .map(([key, value]) => key + " ← " + value).join(" · ");
+        setStatus(statusId, "Loaded " + file.name + (used ? " · " + used : ""));
+      }
+      await refresh();
+    } catch (error) {
+      setStatus(statusId, error.message, true);
+      await refresh().catch(() => {});
+    } finally {
+      input.value = "";
+    }
+  });
+}
+
+wireUpload("corpus-file", "corpus", "corpus-status", null);
+wireUpload("judge-file", "judge_labels", "judge-status", "judge-name");
+wireUpload("seed-file", "seed_items", "seed-status", "seed-name");
+wireUpload("pilot-file", "pilot_labels", "design-status", "pilot-name");
+wireUpload("rater-a-file", "rater_a", "ingest-status", "rater-a-name");
+wireUpload("rater-b-file", "rater_b", "ingest-status", "rater-b-name");
+wireUpload("adjudication-file", "adjudication", "ingest-status", "adjudication-name");
+
+const drop = $("corpus-drop");
+["dragenter", "dragover"].forEach((name) => drop.addEventListener(name, (event) => {
+  event.preventDefault(); drop.classList.add("dragging");
+}));
+["dragleave", "drop"].forEach((name) => drop.addEventListener(name, (event) => {
+  event.preventDefault(); drop.classList.remove("dragging");
+}));
+drop.addEventListener("drop", async (event) => {
+  const file = event.dataTransfer.files && event.dataTransfer.files[0];
+  if (!file) return;
+  setStatus("corpus-status", "Uploading " + file.name + "…");
+  try {
+    const data = await uploadFile("corpus", file);
+    const columns = data.columns || {};
+    const used = Object.entries(columns).filter(([, value]) => value)
+      .map(([key, value]) => key + " ← " + value).join(" · ");
+    setStatus("corpus-status", "Loaded " + file.name + (used ? " · " + used : ""));
+    await refresh();
+  } catch (error) {
+    setStatus("corpus-status", error.message, true);
+    await refresh().catch(() => {});
+  }
+});
+
+$("report-button").addEventListener("click", async () => {
+  setStatus("corpus-status", "Building report…");
+  try {
+    const budget = $("report-budget").value || "0.05";
+    const delta = $("report-delta").value || "0.1";
+    const response = await fetch("/api/report?budget=" + encodeURIComponent(budget) + "&delta=" + encodeURIComponent(delta));
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error || "report failed");
+    $("report-box").textContent = data.markdown;
+    $("report-box").hidden = false;
+    setStatus("corpus-status", "Report ready.");
+  } catch (error) {
+    setStatus("corpus-status", error.message, true);
+  }
+});
+
+$("design-button").addEventListener("click", async () => {
+  setStatus("design-status", "Drawing the design…");
+  try {
+    const looksRaw = $("design-looks").value.trim();
+    await post("/api/design", {
+      n: Number($("design-n").value || 200),
+      allocation: $("design-allocation").value,
+      seed: Number($("design-seed").value || 0),
+      response_tail: Number($("design-tail").value || 0),
+      looks: looksRaw ? Number(looksRaw) : null,
+      budget: Number($("design-budget").value || 0.05),
+      for_cert: $("design-for-cert").checked,
+    });
+    setStatus("design-status", "Design ready.");
+    await refresh();
+  } catch (error) {
+    setStatus("design-status", error.message, true);
+  }
+});
+
+$("ingest-button").addEventListener("click", async () => {
+  setStatus("ingest-status", "Resolving labels…");
+  try {
+    await post("/api/ingest", {
+      uncertain_as: $("ingest-uncertain").value,
+      allow_unresolved: $("ingest-allow").checked,
+    });
+    setStatus("ingest-status", "Labels resolved.");
+    await refresh();
+  } catch (error) {
+    setStatus("ingest-status", error.message, true);
+  }
+});
+
+$("certify-button").addEventListener("click", async () => {
+  setStatus("certify-status", "Certifying…");
+  try {
+    const looksRaw = $("cert-looks").value.trim();
+    const data = await post("/api/certify", {
+      method: $("cert-method").value,
+      budget: Number($("cert-budget").value || 0.05),
+      delta: Number($("cert-delta").value || 0.1),
+      rule: $("cert-rule").value,
+      simultaneous: $("cert-simultaneous").value,
+      looks: looksRaw ? Number(looksRaw) : null,
+    });
+    setStatus("certify-status", "Certificate and proof pack ready.");
+    await refresh();
+    if (data.result) {
+      $("verify-box").hidden = true;
+    }
+  } catch (error) {
+    setStatus("certify-status", error.message, true);
+  }
+});
+
+$("verify-button").addEventListener("click", async () => {
+  setStatus("certify-status", "Verifying the proof pack…");
+  try {
+    const data = await post("/api/verify", {use: "current"});
+    showVerify("verify-box", data);
+    setStatus("certify-status", data.ok ? "Proof pack is valid." : "Proof pack is invalid.", !data.ok);
+  } catch (error) {
+    setStatus("certify-status", error.message, true);
+  }
+});
+
+$("proof-verify-button").addEventListener("click", async () => {
+  const input = $("proof-file");
+  const file = input.files && input.files[0];
+  if (!file) { setStatus("proof-status", "Choose a proof.assay file first.", true); return; }
+  $("proof-name").textContent = file.name;
+  setStatus("proof-status", "Uploading and verifying…");
+  try {
+    await uploadFile("proof", file);
+    const data = await post("/api/verify", {use: "upload"});
+    showVerify("proof-box", data);
+    setStatus("proof-status", data.ok ? "Proof pack is valid." : "Proof pack is invalid.", !data.ok);
+  } catch (error) {
+    setStatus("proof-status", error.message, true);
+  }
+});
+
+$("cert-method").addEventListener("change", () => {
+  const sequential = $("cert-method").value === "sequential";
+  $("cert-looks").disabled = !sequential;
+});
+
+refresh().catch((error) => setStatus("corpus-status", error.message, true));
+</script>
+</body>
+</html>

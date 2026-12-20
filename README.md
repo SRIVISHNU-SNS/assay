@@ -29,16 +29,21 @@ Assay is 0.1.0 (alpha). The API and the certificate schema may change before 1.0
 
 ## What it does
 
+- **Zero-setup Studio.** `assay studio` opens a local browser workbench on `127.0.0.1`: drop in a trace table, read the corpus report, draw a blinded design, download a ready-to-send rater packet, ingest returned sheets, certify, download a certificate and proof pack, and verify a proof pack. There is no account, database, build step, or upload to a service; files stay in the local work folder.
 - **Blinded, stratified audit design.** Accepted traces are grouped into strata by `(K, S)`: how many traces the prompt had and how many the verifier accepted, optionally crossed with a group column. `assay design` draws a simple random sample without replacement in each stratum, gives every sampled trace a random blind id, and writes a rater sheet, response files, and a separate private key. Raters never see `K`, `S`, the verifier verdict, or the real trace id.
+- **Offline rater app.** Every design also writes `rater.html`, a single self-contained page the rater can open by double-clicking. It shows one blinded item at a time with keyboard shortcuts, saves progress in the browser, and exports a `sheet.csv` that `assay ingest` accepts unchanged. The page carries only blind ids, prompts, references, and responses: no key, stratum, real trace id, or look assignment.
+- **Automatic column detection.** Common table layouts load without hand-written column flags: `detect_columns` and CLI `--auto-columns` recognize aliases such as `question_id`, `correct`, `source`, `question`, `answer`, and `generation` when the canonical column name is absent. Studio always uses this detection. The default loader still uses the canonical names exactly.
 - **Label ingestion.** One or two raters, optional adjudication, a stated policy for `UNCERTAIN`, raw agreement and Cohen's kappa, and resolution of blind ids back to real trace ids.
 - **Seeded rater checks.** Plant items with known gold labels into the blinded sheet (`assay design --seed-items`), shuffled with the audit sample under the same blind ids. `assay ingest` reports each rater's accuracy with a 95% interval, miss rate and false-alarm rate with upper limits, and advisory warnings when the check is too small or accuracy is weak. Seeds never enter the resolved labels or a certificate.
 - **Judge screening with an exact guarantee.** A cheap automatic judge (a model call, heuristic, or string check) can label every accepted trace clean, wrong, or uncertain before the human audit (`--judge-labels`). Raters sample only the judge-clean traces, and the same exact bound covers the retained judge-clean pool without assuming anything about the judge's accuracy. A useful judge lets the same label budget keep far more of the corpus; an uninformative or adversarial judge reduces what is kept or leaves a dirtier pool for the audit to catch. Flagged traces are dropped and stay outside the certificate.
 - **Exact finite-population bounds.** `hypergeom_upper` inverts the hypergeometric law of a sample drawn without replacement, so there is no large-stratum or normal approximation. Simultaneous coverage across strata uses Bonferroni or Sidak. A binomial Clopper-Pearson limit is not used, because it is not always conservative under sampling without replacement; `docs/methods.md` has the counterexample.
-- **Two certified procedures.**
+- **Certified procedures.**
   - *One-shot* (`assay certify --method certified`): one audit, a simultaneous exact bound for every stratum, and the largest threshold or ranked candidate set whose weighted bound fits the budget.
   - *Two-stage* (`--method twostage`): a cheap pilot audit picks the retained strata by point estimate, then a fresh disjoint certification audit bounds the unseen remainder of those strata. The bound is conditional on the pilot and uses a union bound over the strata the pilot kept.
+  - *Sequential* (`--method sequential`, method `sequential_cp`): pre-register `K` looks with `assay design --looks K`. Within each stratum the sampled labels are split into nested batches and carried in the private key's `look` column. Each look spends `delta / K` and uses simultaneous exact bounds over strata; a union bound over looks and strata gives the same `1 - delta` guarantee. The procedure stops at the first look whose chosen set fits the budget and reports that stopping look in the certificate.
   - A `plugin` method is available for exploratory looks. It uses point estimates, claims no guarantee, and says so in every output.
 - **Certificates that can be checked.** `certificate.json`, `certificate.md`, `keep.csv`, and `labels.csv` (demo). `assay verify` and `verify_certificate` recompute the whole certificate from the corpus, the labels, the optional pilot labels, the optional judge labels, and the keep list, and report every mismatch.
+- **Portable proof packs.** `assay certify` also writes `proof.assay`, a single-file proof pack (schema `assay.proof/v1`) containing the certificate, its markdown summary, a minimal canonical corpus, the labels, optional pilot or judge labels, the keep list, and a manifest with the size and SHA-256 of every member. `assay verify proof.assay` checks the manifest and recomputes the certificate offline with no separate corpus or labels files.
 - **Audit size planning.** `assay plan` simulates one-shot and two-stage audits under assumed stratum risks to estimate the label budget needed for a target chance of certifying and keeping enough of the pool.
 - **Corpus reporting.** Strata, trace-weighted versus prompt-balanced views, a model-based sensitivity table that needs no labels, and audit tables once labels exist.
 - **OpenR1-Math-220k adapter** (`assay convert --format openr1`) and an end to end demo on a slice of shard 0.
@@ -64,9 +69,21 @@ pytest
 
 Assay needs Python 3.10 or newer and pulls in numpy, scipy, pandas, and pyarrow.
 
+## Zero-setup Studio
+
+The fastest path from a trace table to a certificate is the local workbench:
+
+```
+assay studio
+```
+
+This starts Assay Studio on `http://127.0.0.1:8765/` and opens the page in your browser. It is one page with five steps: upload a corpus (columns are detected automatically and shown), view the corpus report, draw a blinded design with optional judge labels, seed items, or pre-registered sequential looks, upload the returned rater sheets to ingest, certify, and verify a proof pack. The design step produces a ready-to-send `rater_packet.zip` containing `sheet.csv`, `rater.html`, `RATER_INSTRUCTIONS.md`, and `responses/`, plus the private `key.csv` for the organizer.
+
+Everything runs locally on `127.0.0.1` with no account, database, or network call. Files are written under `assay-studio/` by default; use `--workdir`, `--port 0`, `--host`, or `--no-browser` as needed. Studio calls the same Python functions as the CLI and writes ordinary Assay files, so any result can be reproduced later with `assay verify proof.assay`.
+
 ## Quick start with the CLI
 
-A trace table has one row per generation with `trace_id`, `prompt_id`, and `verdict` (the verifier's decision); `K` and `S` are derived from those rows. When `trace_id` is missing, `load_traces` and the CLI generate ids as `<prompt_id>#<position>`. `problem`, `reference`, and `response` are optional text columns. See `docs/audit-guide.md` for the table format and the full workflow.
+A trace table has one row per generation with `trace_id`, `prompt_id`, and `verdict` (the verifier's decision); `K` and `S` are derived from those rows. When `trace_id` is missing, `load_traces` and the CLI generate ids as `<prompt_id>#<position>`. `problem`, `reference`, and `response` are optional text columns. If the table uses common aliases such as `question_id`, `correct`, `source`, `question`, `answer`, or `generation`, add `--auto-columns` to any command that reads a corpus; the default still uses the canonical names. See `docs/audit-guide.md` for the table format and the full workflow.
 
 ```
 # 1. Look at the corpus before spending on labels.
@@ -74,8 +91,8 @@ assay report corpus.parquet --budget 0.05 --delta 0.10
 
 # 2. Draw a blinded audit of 400 accepted traces.
 assay design corpus.parquet --n 400 --allocation proportional --seed 2026 --out audit/main
-#    Send audit/main/sheet.csv, audit/main/responses/, and audit/main/RATER_INSTRUCTIONS.md
-#    to the rater. Keep audit/main/key.csv private.
+#    Send audit/main/sheet.csv (or the offline rater.html), audit/main/responses/,
+#    and audit/main/RATER_INSTRUCTIONS.md to the rater. Keep audit/main/key.csv private.
 
 # 3. Resolve the returned sheet.
 assay ingest --key audit/main/key.csv --rater-a audit/main/rater_a.csv \
@@ -86,12 +103,13 @@ assay certify corpus.parquet --labels audit/main/labels.csv \
     --method certified --rule threshold --budget 0.05 --delta 0.10 \
     --out results/oneshot
 
-# 5. Recompute the certificate from the corpus and labels.
+# 5. Recompute the certificate from the corpus and labels, or verify the proof pack offline.
 assay verify results/oneshot/certificate.json corpus.parquet \
     --labels audit/main/labels.csv --keep results/oneshot/keep.csv
+assay verify results/oneshot/proof.assay
 ```
 
-`assay certify` writes `certificate.json`, `certificate.md`, and, when something is retained, `keep.csv` (one row per accepted trace, `keep` is 0 or 1). If no candidate meets the budget, the result is not certified, nothing is retained, and `keep.csv` is not written.
+`assay certify` writes `certificate.json`, `certificate.md`, `proof.assay`, and, when something is retained, `keep.csv` (one row per accepted trace, `keep` is 0 or 1). If no candidate meets the budget, the result is not certified, nothing is retained, and `keep.csv` is not written. `proof.assay` is a self-contained proof pack with the certificate, minimal canonical corpus, labels, optional pilot or judge labels, keep list, and a SHA-256 manifest; `assay verify proof.assay` checks it and recomputes the certificate without any other files. Someone who wants to verify from their own copy of the data can still use the `certificate.json` form with the corpus and labels.
 
 For a two-stage audit, label a pilot, draw the certification sample from the traces the pilot kept (excluding every pilot trace), and certify:
 
@@ -104,7 +122,19 @@ assay certify corpus.parquet --method twostage --pilot-labels pilot_labels.csv \
     --out results/twostage
 ```
 
-The CLI reference is `assay <command> --help` for `report`, `design`, `ingest`, `certify`, `verify`, `plan`, and `convert`.
+For a sequential audit, pre-register the looks at design time:
+
+```
+assay design corpus.parquet --n 600 --looks 3 --allocation proportional \
+    --seed 2029 --out audit/sequential
+#    ... label and ingest; labels carry the look assignment from the private key ...
+assay certify corpus.parquet --labels audit/sequential/labels.csv \
+    --method sequential --looks 3 --budget 0.05 --delta 0.10 --out results/sequential
+```
+
+The sequential procedure spends `delta / 3` per look, uses simultaneous exact bounds over strata within each look, and stops at the first look whose chosen set meets the budget. The certificate records the stopping look and the history of looks; labels in later looks are not used once it stops.
+
+The CLI reference is `assay <command> --help` for `report`, `design`, `ingest`, `certify`, `verify`, `plan`, `studio`, and `convert`.
 
 If an automatic judge has labeled every accepted trace, add `--judge-labels judge.csv` to `report`, `plan`, `design`, `certify`, and `verify`. The file has `trace_id` and `judge_label` (or `label`) columns: `1` means clean and is a candidate for retention, `0` or `UNCERTAIN` flags the trace and drops it.
 
@@ -146,7 +176,7 @@ corpus = build_corpus(pd.DataFrame(rows))
 
 # Stratified SRSWOR with random blind ids. Write the rater packet.
 design = design_audit(corpus, n=20, allocation="equal", seed=7)
-write_design(design, "audit")          # sheet.csv, key.csv, responses/, RATER_INSTRUCTIONS.md
+write_design(design, "audit")          # sheet.csv, key.csv, rater.html, responses/, RATER_INSTRUCTIONS.md
 
 # Stand-in for a returned rater sheet: every audited trace was marked correct.
 # (In a real audit the rater fills sheet.csv and never sees key.csv.)
@@ -166,7 +196,7 @@ check = verify_certificate(cert, corpus, labels, keep=result.keep)
 assert check.ok
 ```
 
-In this toy example the audit is a census of the small `K=2,S=1` stratum (10 labels for 10 traces), so its bound is exactly the observed rate, while the large stratum is sampled 10 of 60 and its bound stays above zero even though every audited trace was marked correct. The full API is exported from `assay`; `assay.plan` and `assay.report` hold the planner and report functions.
+In this toy example the audit is a census of the small `K=2,S=1` stratum (10 labels for 10 traces), so its bound is exactly the observed rate, while the large stratum is sampled 10 of 60 and its bound stays above zero even though every audited trace was marked correct. The full API is exported from `assay`; `assay.plan` and `assay.report` hold the planner and report functions. For tables with aliased columns, `load_corpus(path, auto_columns=True)` or `detect_columns(df.columns)` gives the same detection as `--auto-columns`. For sequential audits, pass `looks=K` to `design_audit`, let `ingest_labels` carry the `look` column into the labels, call `run_sequential(corpus, labels, looks=K, ...)`, and write a portable pack with `write_proof_pack(path, cert, corpus, labels, keep=keep)`.
 
 The same workflow with a judge screen uses `screen_corpus`, which validates the judge labels once and returns a reusable `JudgeScreen` with per-stratum clean counts and a digest:
 
@@ -207,7 +237,7 @@ From the one-shot demo in `examples/openr1/results/oneshot/certificate.md`:
 >
 > With probability at least 0.90, at most 4.20% of the retained traces are wrong (the budget was 5.00%). The guarantee covers the pool actually kept from this corpus. It rests on two assumptions: the audit labels are correct gold labels, and they were collected on a probability sample of each stratum (as `assay design` draws) independently of the verifier's verdict.
 
-The JSON record carries the same numbers plus per-stratum counts, bounds, the labels digest, and the keep digest. A judge-screened certificate adds an optional `screening` block with the judge labels digest and clean and flagged counts; its stratum rows add `n_accepted` and `n_flagged`, and its guarantee names the retained judge-clean pool. Unscreened certificates keep exactly the same shape as before. `docs/certificate-format.md` describes every field and what `assay verify` checks.
+The JSON record carries the same numbers plus per-stratum counts, bounds, the labels digest, and the keep digest. Sequential certificates use method `sequential_cp` and add a `sequential` block with `n_looks`, `alpha_per_look`, `stopping_look`, and a per-look history; `certificate.md` shows a "Sequential looks" table. A judge-screened certificate adds an optional `screening` block with the judge labels digest and clean and flagged counts; its stratum rows add `n_accepted` and `n_flagged`, and its guarantee names the retained judge-clean pool. Unscreened one-shot and two-stage certificates keep exactly the same shape as before. `docs/certificate-format.md` describes every field, the proof pack contents, and what `assay verify` checks.
 
 ## Example on OpenR1-Math-220k
 
@@ -258,18 +288,20 @@ The bounds are exact given the design, and the documentation is explicit about w
 - **The audit labels must be correct.** Assay does not model rater error. Two raters with adjudication, a reported kappa, and seeded check items reduce the risk and can flag a rater who is getting items wrong; they do not remove the risk.
 - **In a screened audit, the judge labels must be fixed before sampling.** Assay does not assume the judge is accurate: the bound covers whatever judge-clean pool the labels define, and a bad judge costs retained data or leaves a dirtier pool for the audit to catch. But changing the judge or its threshold after seeing audit labels and reusing the same audit breaks the guarantee, and the certificate says nothing about the wrong rate of flagged traces. The judge labels digest binds the screen and catches a swapped file.
 - **The sample must follow the design.** Stratified simple random sampling without replacement, independent across strata, with sample sizes fixed before labels are seen. Dropping sampled items based on their content breaks the guarantee. `UNCERTAIN` defaults to wrong for that reason.
+- **In a sequential audit, the looks must be pre-registered.** Decide `K` and draw the design with `looks=K` before any labels are seen. Do not add looks, change the look assignments, or report a later look when an earlier look already certified; `run_sequential` stops at the first certifying look and records it. The look digest catches a changed assignment.
 - **The verifier verdicts define the pool.** Assay audits correctness among accepted traces. It does not measure the verifier's recall or the quality of rejected traces.
 - **The estimand is trace-weighted.** Every accepted trace counts once. Prompt-balanced or token-weighted training is a different quantity.
 - **The certificate is about one corpus.** It does not transfer to a new shard, a changed verifier, or a refiltered corpus; the corpus digest catches changes.
+- **A proof pack does not strengthen the assumptions.** It makes a certificate self-contained and detects edited files through the manifest, but verification still cannot establish that labels are correct or that the sample was drawn as designed.
 - **No guarantee without a certified method.** `plugin` output is a point estimate, marked `certified: null`, and must not be reported as a certificate. The certificate also says nothing about model quality after training.
 
 ## Documentation
 
 | Document | Contents |
 |---|---|
-| `docs/methods.md` | Setting, exact hypergeometric bound and proof, binomial counterexample, simultaneous bounds, one-shot and two-stage rules and proofs, judge screening and its proof, plugin selection, assumptions, seed-based rater checks, planner, validation. |
-| `docs/audit-guide.md` | Step by step CLI guide to running an audit, from trace table to verified certificate, with rater rules, seeded checks, judge screening, and ingestion rules. |
-| `docs/certificate-format.md` | Certificate JSON schema, digests, optional judge screening block, method identifiers, and what `assay verify` checks. |
+| `docs/methods.md` | Setting, exact hypergeometric bound and proof, binomial counterexample, simultaneous bounds, one-shot, two-stage, and sequential rules and proofs, judge screening and its proof, plugin selection, assumptions, seed-based rater checks, planner, validation. |
+| `docs/audit-guide.md` | Step by step CLI guide to running an audit, from trace table to verified certificate, with Studio, the offline rater app, rater rules, seeded checks, judge screening, sequential looks, proof packs, and ingestion rules. |
+| `docs/certificate-format.md` | Certificate JSON schema, sequential block, digests, optional judge screening block, method identifiers, proof pack format, and what `assay verify` checks. |
 | `examples/openr1/README.md` | The OpenR1-Math-220k demo, its numbers, proxy label caveat, and provenance. |
 | `validation/results/RESULTS.md` | Generated validation report for the certified rules, with setup, results, and limitations. |
 | `validation/results/JUDGE_RESULTS.md` | Generated validation report for judge screening under imperfect judges. |
@@ -296,7 +328,7 @@ python validation/coverage.py --reps 300   # quick validation run
 python validation/judge.py --reps 300      # quick judge-screening validation run
 ```
 
-The test suite covers the statistics (including a brute-force coverage check and the binomial counterexample), corpus handling, design and ingestion, judge screening, certification, verification, planning, reporting, adapters, and the CLI. Contributions are welcome; see `CONTRIBUTING.md`. Security issues: see `SECURITY.md`.
+The test suite covers the statistics (including a brute-force coverage check and the binomial counterexample), corpus handling and auto column detection, design and ingestion, the offline rater app, judge screening, one-shot, two-stage, and sequential certification, proof packs, verification, Studio, planning, reporting, adapters, and the CLI. Contributions are welcome; see `CONTRIBUTING.md`. Security issues: see `SECURITY.md`.
 
 ## Citation and license
 

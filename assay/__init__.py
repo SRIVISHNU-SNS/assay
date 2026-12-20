@@ -11,17 +11,21 @@ from assay.audit import (
     ingest_labels,
     labels_digest,
     load_labels,
+    look_digest,
+    validate_labels_frame,
     write_design,
     write_labels,
 )
 from assay.certificate import (
     CERT_SCHEMA,
+    METHODS,
     RunResult,
     Verification,
     certificate_markdown,
     keep_digest,
     keep_frame,
     run_oneshot,
+    run_sequential,
     run_twostage,
     verify_certificate,
     write_certificate,
@@ -31,6 +35,7 @@ from assay.corpus import (
     Corpus,
     CorpusError,
     build_corpus,
+    detect_columns,
     load_corpus,
     load_traces,
     stratum_dict,
@@ -38,6 +43,16 @@ from assay.corpus import (
 )
 from assay.judge import JudgeScreen, screen_corpus, screening_block
 from assay.plan import plan_audit, plan_markdown
+from assay.proof import (
+    PROOF_SCHEMA,
+    ProofContents,
+    ProofError,
+    ProofVerification,
+    read_proof_pack,
+    verify_proof_pack,
+    write_proof_pack,
+)
+from assay.rater import rater_html, rater_items
 from assay.report import build_report
 from assay.stats import (
     cohen_kappa,
@@ -46,6 +61,9 @@ from assay.stats import (
     hypergeom_upper,
     jeffreys_rate,
 )
+from assay.studio import StudioServer
+from assay.studio import create_server as create_studio_server
+from assay.studio import serve as serve_studio
 
 __all__ = [
     "__version__",
@@ -57,7 +75,13 @@ __all__ = [
     "Design",
     "IngestResult",
     "JudgeScreen",
+    "METHODS",
+    "PROOF_SCHEMA",
+    "ProofContents",
+    "ProofError",
+    "ProofVerification",
     "RunResult",
+    "StudioServer",
     "Verification",
     "allocate",
     "allocate_capped",
@@ -69,7 +93,9 @@ __all__ = [
     "cohen_kappa",
     "cp_lower",
     "cp_upper",
+    "create_studio_server",
     "design_audit",
+    "detect_columns",
     "hypergeom_upper",
     "ingest_labels",
     "jeffreys_rate",
@@ -79,18 +105,27 @@ __all__ = [
     "load_corpus",
     "load_labels",
     "load_traces",
+    "look_digest",
     "plan_audit",
     "plan_markdown",
     "plugin_scores",
+    "rater_html",
+    "rater_items",
+    "read_proof_pack",
     "run_oneshot",
+    "run_sequential",
     "run_twostage",
     "screen_corpus",
     "screening_block",
+    "serve_studio",
     "simultaneous_bounds",
     "stratum_dict",
     "stratum_label",
+    "validate_labels_frame",
     "verify_certificate",
+    "verify_proof_pack",
     "write_certificate",
     "write_design",
     "write_labels",
+    "write_proof_pack",
 ]
