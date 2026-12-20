@@ -253,9 +253,10 @@ the labels being right. In particular:
 
 - **The gold labels must be correct.** A rater error is a wrong `D_s`. Two
   raters with adjudication, clear instructions, and a reported kappa help,
-  but Assay does not model label noise and does not correct for it. If labels
-  are wrong, the certificate is about the rater-labeled pool, not the true
-  one.
+  and seeded check items (see "Checking the raters") can reveal a careless
+  or biased rater, but Assay does not model label noise and does not correct
+  for it. If labels are wrong, the certificate is about the rater-labeled
+  pool, not the true one.
 - **The sample must follow the design.** SRSWOR within each stratum,
   independent across strata, with sample sizes fixed before seeing the
   labels. Hand-picked "representative" traces, or adding traces after looking
@@ -286,6 +287,70 @@ the labels being right. In particular:
 The guarantee is about the realized retained pool given the corpus and the
 labels (`scope` in the guarantee block). It does not say anything about model
 quality after training, nor about traces outside the retained pool.
+
+## Checking the raters
+
+A certificate is only as good as the labels it is computed from, and Assay
+does not model rater error in its bounds. It does provide a diagnostic.
+`design_audit(..., seed_items=..., n_seeds=...)` and `assay design
+--seed-items` mix a sample of items with known gold labels into the same
+blinded sheet as the audit sample. At ingest, `ingest_labels` scores each
+rater against those known labels and reports the result under `seed_check`.
+Seeded rows are excluded from the resolved labels, the rater tallies, and
+kappa.
+
+Write `r` for the probability that a rater labels a seed item correctly, and
+treat the scored seed items as independent Bernoulli(`r`) trials. This models
+the rater's behavior on the seed pool; it is not a finite-population bound on
+the audit. For one rater with `c` correct calls out of `m` scored seeds:
+
+- **Accuracy** is `c / m`, with the exact two-sided 95% Clopper-Pearson
+  interval `[cp_lower(c, m, 0.025), cp_upper(c, m, 0.025)]`. Under the
+  Bernoulli model the interval covers `r` with probability at least 0.95.
+- **Miss rate** is `misses / wrong_seeds` among scored seeds whose gold label
+  is `0`, where a miss is a `1` from the rater. Its one-sided 95% upper limit
+  is `cp_upper(misses, wrong_seeds, 0.05)`. A high miss rate means the audit
+  understates the wrong rate.
+- **False-alarm rate** is `false_alarms / correct_seeds` among scored seeds
+  whose gold label is `1`, where a false alarm is a `0` from the rater. Its
+  one-sided 95% upper limit is `cp_upper(false_alarms, correct_seeds, 0.05)`.
+  A high false-alarm rate means the audit overstates the wrong rate.
+
+A rate with a zero denominator (no wrong seeds or no correct seeds scored) is
+reported as `null`. `UNCERTAIN` entries are converted by `uncertain_as`
+before scoring, exactly as for audit items; with `uncertain_as="exclude"`
+they are counted but left out of `m`. Blank or omitted seeds count as
+missing and are also left out. Clopper-Pearson limits are used here because
+seed scores are treated as binomial trials, not as a without-replacement
+sample from a finite pool; certificates use `hypergeom_upper` for the finite
+population bound, as shown above.
+
+The report adds advisory warnings when a rater has unscored seeds, when fewer
+than five wrong seeds or fewer than five correct seeds were scored (so the
+corresponding error rate is poorly estimated, or not estimable at all when
+the count is zero), or when the 95% lower limit of accuracy falls below 0.90.
+With no errors, that lower limit is `0.025^(1/m)`, which clears 0.90 only at
+36 scored seeds; a smaller check cannot rule out materially imperfect
+labeling even when no error is observed. These warnings are heuristics, not
+tests.
+
+The check rests on assumptions the data cannot verify:
+
+- **Representativeness.** Seeds must resemble the audit items in difficulty
+  and format. A rater can score well on clean textbook seeds and badly on the
+  messy items that dominate the audit. `miss_rate` and `false_alarm_rate` are
+  rates on the seed pool, not on the audit sample.
+- **Stable behavior.** The rater's behavior on seeds is assumed to carry over
+  to the rest of the sheet. A rater who is tired, rushed, or using a tool on
+  part of the sheet may not be consistent.
+- **No recognition.** Seeds should not be items the rater has seen before.
+- **Blinding is not perfect.** Seeds share the sheet, blind ids, and response
+  format of audit items, but a sharp rater might guess that unusually simple
+  items are checks and treat them more carefully.
+
+For these reasons a seeded check never tightens or adjusts a certificate. It
+is evidence that the labels merit trust, or a warning that they do not; the
+resolved labels and certificates are identical with or without seeds.
 
 ## Planning by simulation
 

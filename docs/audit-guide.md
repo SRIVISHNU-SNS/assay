@@ -79,8 +79,8 @@ assay design corpus.parquet --n 400 --allocation proportional --seed 2026 --out 
 | `sheet.csv` | rater | `trace_id` (an 8 character random blind id), `problem`, `reference`, `response_tail`, `response_file`, and empty `rater_label`, `confidence`, `notes` columns. |
 | `responses/<blind_id>.txt` | rater | Full response text for each sampled item. |
 | `RATER_INSTRUCTIONS.md` | rater | Label definitions and judging rules. |
-| `key.csv` | organizer only | Real `trace_id`, `blind_id`, `prompt_id`, optional `group`, `K`, `S`, `stratum`. Never send this to raters. |
-| `design.json` | organizer | Stage, corpus digest, seed, allocation, and per-stratum weights, available traces, and allocated counts. |
+| `key.csv` | organizer only | Real `trace_id`, `blind_id`, `prompt_id`, optional `group`, `K`, `S`, `stratum`, plus `is_seed` and `seed_gold` when seed items are planted. Never send this to raters. |
+| `design.json` | organizer | Stage, corpus digest, seed, allocation, `n_sampled` audit items, `n_seeds`, a `seed_planting` summary when seeds are used, and per-stratum weights, available traces, and allocated counts. |
 
 Sampling is a simple random sample without replacement of accepted traces
 within each stratum, independent across strata. `--allocation` picks how the
@@ -101,6 +101,43 @@ what you carried into the table.
 Seeds are recorded so a design can be reproduced. Using a seed fixed in
 advance is fine; drawing traces by hand or re-drawing until the sample looks
 a certain way is not.
+
+### Checking the raters with seed items
+
+A label can be wrong, and the certificate has no way to see it. One cheap
+check is to plant items whose gold label you already know and see whether
+the rater gets them right. Put them in a table with `problem`, `response`,
+and `gold` columns (`1` correct, `0` wrong) and optionally `reference`:
+
+```
+assay design corpus.parquet --n 400 --allocation proportional --seed 2026 \
+    --seed-items seeds.parquet --n-seeds 40 --out audit/main
+```
+
+The seed rows are drawn without replacement from the seed table (all of them
+when `--n-seeds` is omitted), shuffled together with the audit sample, and
+given the same kind of random blind id, so the rater cannot tell them from
+audit items. The sheet is longer than `--n` by the number of seeds planted:
+budget the rater's time for 440 rows above, not 400. The audit sample itself
+is drawn exactly as it would be without seeds, and seed labels never enter
+the resolved labels file or a certificate.
+
+Things to know when building a seed table:
+
+- The seed pool is a test set, not a random sample of the corpus. If the
+  seeds are much easier or harder than the audit items, the accuracy numbers
+  will not transfer. Building seeds from held-out rows of the same dataset,
+  with a similar stratum mix to the audit, makes the check more informative.
+- Cover both classes. Misses (a wrong item marked correct) and false alarms
+  (a correct item marked wrong) are reported separately because they affect a
+  risk bound in opposite directions. A pool with no wrong seeds cannot detect
+  a rater who waves wrong answers through.
+- A useful check needs enough seeds to say something. With 40 perfectly
+  labeled seeds the 95% lower limit of accuracy is about 0.91; with 10 it is
+  about 0.69, and `ingest` warns about that. `ingest` also warns when fewer
+  than five wrong seeds or fewer than five correct seeds were scored.
+- Do not reuse sheets from an earlier audit as seeds. A rater who recognizes
+  an item may remember the answer, and the check would flatter them.
 
 ## 4. Collect labels
 
@@ -174,6 +211,28 @@ Behaviour worth knowing:
   by whichever rater has a usable label when only one does. Check the
   report's `sources` counts to see where labels came from. Adjudicating
   every item where either rater wrote `UNCERTAIN` avoids the question.
+
+If the key contains seed rows (`is_seed` = 1), the ingest report also has a
+"Seeded rater check" section. For each rater it reports:
+
+- **Accuracy**: share of scored seeds given their gold label, with a
+  two-sided 95% Clopper-Pearson interval.
+- **Miss rate**: share of scored wrong seeds labeled `1`, with a one-sided
+  95% upper limit. This is the error that lets wrong traces into a retained
+  pool.
+- **False-alarm rate**: share of scored correct seeds labeled `0`, with a
+  one-sided 95% upper limit. This is the error that makes an audit look worse
+  than the data is.
+
+`UNCERTAIN` on a seed is handled by `--uncertain-as` first: with the default
+`wrong` it is scored as `0`, with `correct` as `1`, and with `exclude` it is
+left out of scoring. A blank or omitted seed counts as missing. Neither one
+stops `ingest`; the report warns and scores the seeds that remain. Seeds
+count toward neither the audit tallies nor kappa, and never appear in
+`labels.csv`. The check is advisory: it tells you whether the labels feeding
+your certificate look trustworthy, but Assay does not adjust the certificate
+for rater error, and a good seed score does not prove the audit labels are
+right.
 
 ## 6. Certify
 
@@ -259,8 +318,10 @@ The bound is only as good as the audit behind it. In particular:
   keep the labels independent of the verifier's verdict, which defines the
   pool.
 - **Wrong labels.** Rater errors shift the audited wrong rate in whichever
-  direction they happen to go. Two raters, adjudication, and a reported
-  kappa reduce the risk; they do not let Assay model it away.
+  direction they happen to go. Two raters, adjudication, a reported kappa,
+  and seeded check items reduce the risk and help you notice a problem;
+  Assay does not model rater error away, and a seeded check is only as
+  informative as the seeds resemble the audit items.
 - **Changing the corpus.** Adding, removing, re-filtering, or re-scoring
   traces changes the pool the certificate is about. Certify the corpus you
   will train on.

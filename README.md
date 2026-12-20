@@ -12,6 +12,7 @@ Assay is 0.1.0 (alpha). The API and the certificate schema may change before 1.0
 
 - **Blinded, stratified audit design.** Accepted traces are grouped into strata by `(K, S)`: how many traces the prompt had and how many the verifier accepted, optionally crossed with a group column. `assay design` draws a simple random sample without replacement in each stratum, gives every sampled trace a random blind id, and writes a rater sheet, response files, and a separate private key. Raters never see `K`, `S`, the verifier verdict, or the real trace id.
 - **Label ingestion.** One or two raters, optional adjudication, a stated policy for `UNCERTAIN`, raw agreement and Cohen's kappa, and resolution of blind ids back to real trace ids.
+- **Seeded rater checks.** Plant items with known gold labels into the blinded sheet (`assay design --seed-items`), shuffled with the audit sample under the same blind ids. `assay ingest` reports each rater's accuracy with a 95% interval, miss rate and false-alarm rate with upper limits, and advisory warnings when the check is too small or accuracy is weak. Seeds never enter the resolved labels or a certificate.
 - **Exact finite-population bounds.** `hypergeom_upper` inverts the hypergeometric law of a sample drawn without replacement, so there is no large-stratum or normal approximation. Simultaneous coverage across strata uses Bonferroni or Sidak. A binomial Clopper-Pearson limit is not used, because it is not always conservative under sampling without replacement; `docs/methods.md` has the counterexample.
 - **Two certified procedures.**
   - *One-shot* (`assay certify --method certified`): one audit, a simultaneous exact bound for every stratum, and the largest threshold or ranked candidate set whose weighted bound fits the budget.
@@ -184,7 +185,7 @@ The population is synthetic, only one configuration is simulated, and the guaran
 
 The bounds are exact given the design, and the documentation is explicit about what voids them (see `docs/methods.md`):
 
-- **The audit labels must be correct.** Assay does not model rater error. Two raters with adjudication and a reported kappa reduce the risk; they do not remove it.
+- **The audit labels must be correct.** Assay does not model rater error. Two raters with adjudication, a reported kappa, and seeded check items reduce the risk and can flag a rater who is getting items wrong; they do not remove the risk.
 - **The sample must follow the design.** Stratified simple random sampling without replacement, independent across strata, with sample sizes fixed before labels are seen. Dropping sampled items based on their content breaks the guarantee. `UNCERTAIN` defaults to wrong for that reason.
 - **The verifier verdicts define the pool.** Assay audits correctness among accepted traces. It does not measure the verifier's recall or the quality of rejected traces.
 - **The estimand is trace-weighted.** Every accepted trace counts once. Prompt-balanced or token-weighted training is a different quantity.
@@ -195,8 +196,8 @@ The bounds are exact given the design, and the documentation is explicit about w
 
 | Document | Contents |
 |---|---|
-| `docs/methods.md` | Setting, exact hypergeometric bound and proof, binomial counterexample, simultaneous bounds, one-shot and two-stage rules and proofs, plugin selection, assumptions, planner, validation pointer. |
-| `docs/audit-guide.md` | Step by step CLI guide to running an audit, from trace table to verified certificate, with rater and ingestion rules. |
+| `docs/methods.md` | Setting, exact hypergeometric bound and proof, binomial counterexample, simultaneous bounds, one-shot and two-stage rules and proofs, plugin selection, assumptions, seed-based rater checks, planner, validation pointer. |
+| `docs/audit-guide.md` | Step by step CLI guide to running an audit, from trace table to verified certificate, with rater rules, seeded checks, and ingestion rules. |
 | `docs/certificate-format.md` | Certificate JSON schema, digests, method identifiers, and what `assay verify` checks. |
 | `examples/openr1/README.md` | The OpenR1-Math-220k demo, its numbers, proxy label caveat, and provenance. |
 | `validation/results/RESULTS.md` | Generated validation report with setup, results, and limitations. |

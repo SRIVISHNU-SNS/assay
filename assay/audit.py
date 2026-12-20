@@ -24,7 +24,8 @@ import numpy as np
 import pandas as pd
 
 from assay.corpus import Corpus, StratumKey, stratum_dict, stratum_label
-from assay.stats import cohen_kappa
+from assay.format import pct, table
+from assay.stats import cohen_kappa, cp_lower, cp_upper
 
 
 class AuditError(ValueError):
@@ -142,6 +143,54 @@ def _blind_codes(rng: np.random.Generator, count: int) -> list[str]:
     return codes
 
 
+def _is_blank(value) -> bool:
+    if value is None:
+        return True
+    try:
+        return bool(pd.isna(value))
+    except (TypeError, ValueError):
+        return False
+
+
+def _normalize_seed_pool(seed_items) -> pd.DataFrame:
+    """Validate seed items: problem, response, gold in {0, 1}, optional reference."""
+    if not isinstance(seed_items, pd.DataFrame):
+        try:
+            seed_items = pd.DataFrame(seed_items)
+        except Exception as exc:
+            raise AuditError(
+                "seed items must be a table with problem, response, and gold columns"
+            ) from exc
+    missing = [c for c in ("problem", "response", "gold") if c not in seed_items.columns]
+    if missing:
+        raise AuditError(f"seed items are missing required columns: {missing}")
+    if len(seed_items) == 0:
+        raise AuditError("seed items table has no rows")
+    pool = pd.DataFrame(index=range(len(seed_items)))
+    for column in ("problem", "response"):
+        values = []
+        for i, value in enumerate(seed_items[column].tolist()):
+            if _is_blank(value) or str(value).strip() == "":
+                raise AuditError(f"seed item {i} has an empty {column}")
+            values.append(str(value))
+        pool[column] = values
+    if "reference" in seed_items.columns:
+        pool["reference"] = [
+            "" if _is_blank(value) else str(value) for value in seed_items["reference"].tolist()
+        ]
+    golds = []
+    for i, value in enumerate(seed_items["gold"].tolist()):
+        try:
+            gold = normalize_label(value)
+        except AuditError as exc:
+            raise AuditError(f"seed item {i} has an invalid gold label {value!r}") from exc
+        if gold not in (0, 1):
+            raise AuditError(f"seed item {i} needs gold 1 (correct) or 0 (wrong), got {value!r}")
+        golds.append(int(gold))
+    pool["gold"] = golds
+    return pool
+
+
 @dataclass
 class Design:
     sheet: pd.DataFrame
@@ -162,6 +211,8 @@ def design_audit(
     exclude_trace_ids: set[str] | None = None,
     stage: str = "audit",
     extra_meta: dict | None = None,
+    seed_items: pd.DataFrame | None = None,
+    n_seeds: int | None = None,
 ) -> Design:
     """Draw a blinded stratified audit sample from the accepted traces.
 
@@ -176,11 +227,41 @@ def design_audit(
     The sheet identifies each row by a random 8 character blind id. The key
     maps blind ids to real trace ids, prompts, and strata, and must not be
     given to raters.
+
+    `seed_items` is an optional table with `problem`, `response`, and `gold`
+    columns (1 correct, 0 wrong) and optionally `reference`. Seed items are
+    shuffled into the same sheet under the same kind of blind id as the audit
+    sample, so a rater cannot tell them apart. They are drawn without
+    replacement from the pool (`n_seeds` of them, or all of them when
+    `n_seeds` is None) and marked only in the private key. Their labels are
+    not part of the resolved audit labels; `ingest_labels` scores raters
+    against them as a check. The audit sample itself is drawn exactly as it
+    would be without seeds.
     """
     if n <= 0:
         raise AuditError("number of labels must be positive")
     if response_tail_chars < 0:
         raise AuditError("response_tail_chars must be nonnegative")
+
+    seed_pool = None
+    n_plant = 0
+    if seed_items is None:
+        if n_seeds is not None:
+            raise AuditError("n_seeds is only used together with seed_items")
+    else:
+        seed_pool = _normalize_seed_pool(seed_items)
+        if n_seeds is None:
+            n_plant = len(seed_pool)
+        else:
+            if isinstance(n_seeds, bool) or not isinstance(n_seeds, (int, np.integer)):
+                raise AuditError("n_seeds must be a whole number")
+            n_plant = int(n_seeds)
+            if n_plant <= 0:
+                raise AuditError("n_seeds must be positive")
+            if n_plant > len(seed_pool):
+                raise AuditError(
+                    f"n_seeds={n_plant} is larger than the seed pool ({len(seed_pool)} items)"
+                )
 
     keys = corpus.keys
     weights = corpus.weights
@@ -218,7 +299,9 @@ def design_audit(
         sheet_cols.append("problem")
     if "reference" in accepted.columns:
         sheet_cols.append("reference")
-    has_response = "response" in accepted.columns
+    has_response = "response" in accepted.columns or (
+        seed_pool is not None and "response" in seed_pool.columns
+    )
     if has_response:
         sheet_cols += ["response_tail", "response_file"]
     sheet_cols += ["rater_label", "confidence", "notes"]
@@ -227,13 +310,14 @@ def design_audit(
         key_cols.append("group")
     key_cols += ["K", "S", "stratum"]
 
-    if alloc.sum() == 0:
+    if alloc.sum() == 0 and n_plant == 0:
         meta = {
             "stage": stage,
             "created_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
             "corpus_digest": corpus.digest,
             "n_requested": int(n),
             "n_sampled": 0,
+            "n_seeds": 0,
             "allocation": allocation,
             "seed": int(seed),
             "blinded": True,
@@ -243,30 +327,51 @@ def design_audit(
         alloc_map = {stratum_label(keys[i]): 0 for i in target_idx}
         return Design(pd.DataFrame(columns=sheet_cols), pd.DataFrame(columns=key_cols), {}, meta, alloc_map)
 
-    for j in range(len(target_idx)):
-        k = int(alloc[j])
-        if k == 0:
-            continue
-        pool = available[j].reset_index(drop=True)
-        picked = rng.choice(len(pool), size=k, replace=False)
-        sampled_frames.append(pool.iloc[np.sort(picked)])
+    if alloc.sum() == 0:
+        sample = accepted.iloc[0:0].copy()
+    else:
+        for j in range(len(target_idx)):
+            k = int(alloc[j])
+            if k == 0:
+                continue
+            pool = available[j].reset_index(drop=True)
+            picked = rng.choice(len(pool), size=k, replace=False)
+            sampled_frames.append(pool.iloc[np.sort(picked)])
 
-    sample = pd.concat(sampled_frames, ignore_index=True)
-    order = rng.permutation(len(sample))
-    sample = sample.iloc[order].reset_index(drop=True)
-    blind = _blind_codes(rng, len(sample))
+        sample = pd.concat(sampled_frames, ignore_index=True)
+        order = rng.permutation(len(sample))
+        sample = sample.iloc[order].reset_index(drop=True)
+
+    real_n = len(sample)
+    sample = sample.assign(_is_seed=0, _seed_gold=np.nan)
+    if n_plant:
+        picked_seeds = rng.choice(len(seed_pool), size=n_plant, replace=False)
+        seed_rows = seed_pool.iloc[picked_seeds].copy().reset_index(drop=True)
+        seed_rows["trace_id"] = [f"seed:{int(i):05d}" for i in picked_seeds]
+        seed_rows["prompt_id"] = seed_rows["trace_id"].to_numpy()
+        seed_rows["_seed_gold"] = seed_rows.pop("gold").astype(int).to_numpy()
+        seed_rows["_is_seed"] = 1
+        combined = pd.concat([sample, seed_rows], ignore_index=True)
+        combined = combined.iloc[rng.permutation(len(combined))].reset_index(drop=True)
+        if combined["trace_id"].astype(str).duplicated().any():
+            raise AuditError(
+                "seed trace ids collide with corpus trace ids (seed ids start with 'seed:')"
+            )
+    else:
+        combined = sample
+    blind = _blind_codes(rng, len(combined))
 
     sheet = pd.DataFrame({"trace_id": blind})
-    if "problem" in sample.columns:
-        sheet["problem"] = sample["problem"].to_numpy()
-    if "reference" in sample.columns:
-        sheet["reference"] = sample["reference"].to_numpy()
+    if "problem" in combined.columns:
+        sheet["problem"] = combined["problem"].to_numpy()
+    if "reference" in combined.columns:
+        sheet["reference"] = combined["reference"].to_numpy()
     responses: dict[str, str] = {}
     if has_response:
         tails = []
         files = []
-        for code, text in zip(blind, sample["response"]):
-            full = "" if text is None or (isinstance(text, float) and np.isnan(text)) else str(text)
+        for code, text in zip(blind, combined["response"]):
+            full = "" if _is_blank(text) else str(text)
             name = f"{code}.txt"
             responses[name] = full
             tails.append(full[-response_tail_chars:] if response_tail_chars > 0 else "")
@@ -277,26 +382,41 @@ def design_audit(
     sheet["confidence"] = ""
     sheet["notes"] = ""
 
+    is_seed = combined["_is_seed"].to_numpy().astype(bool)
     key_data = {
-        "trace_id": sample["trace_id"].astype(str).to_numpy(),
+        "trace_id": combined["trace_id"].astype(str).to_numpy(),
         "blind_id": blind,
+        "prompt_id": combined["prompt_id"].to_numpy(),
     }
     if corpus.has_group:
-        key_data["prompt_id"] = sample["prompt_id"].to_numpy()
-        key_data["group"] = sample["group"].to_numpy()
-    else:
-        key_data["prompt_id"] = sample["prompt_id"].to_numpy()
-    key_data["K"] = sample["K"].astype(int).to_numpy()
-    key_data["S"] = sample["S"].astype(int).to_numpy()
-    key_data["stratum"] = [
-        stratum_label((g if corpus.has_group else None, int(k), int(s)))
-        for g, k, s in zip(
-            sample["group"] if corpus.has_group else [None] * len(sample),
-            sample["K"],
-            sample["S"],
-        )
-    ]
+        key_data["group"] = [
+            None if flag else g for flag, g in zip(is_seed, combined["group"].tolist())
+        ]
+    k_values: list[object] = []
+    s_values: list[object] = []
+    strata_col: list[str] = []
+    for idx in range(len(combined)):
+        if is_seed[idx]:
+            k_values.append(None)
+            s_values.append(None)
+            strata_col.append("seed")
+            continue
+        k = int(combined["K"].iloc[idx])
+        s = int(combined["S"].iloc[idx])
+        k_values.append(k)
+        s_values.append(s)
+        g = combined["group"].iloc[idx] if corpus.has_group else None
+        strata_col.append(stratum_label((g, k, s)))
+    key_data["K"] = k_values
+    key_data["S"] = s_values
+    key_data["stratum"] = strata_col
     key = pd.DataFrame(key_data)
+    if n_plant:
+        key["is_seed"] = is_seed.astype(int)
+        key["seed_gold"] = [
+            int(gold) if flag else None
+            for flag, gold in zip(is_seed, combined["_seed_gold"].tolist())
+        ]
 
     strata_meta = []
     for j, i in enumerate(target_idx):
@@ -315,7 +435,8 @@ def design_audit(
         "created_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "corpus_digest": corpus.digest,
         "n_requested": int(n),
-        "n_sampled": int(len(sheet)),
+        "n_sampled": int(real_n),
+        "n_seeds": int(n_plant),
         "allocation": allocation,
         "seed": int(seed),
         "response_tail_chars": int(response_tail_chars),
@@ -323,6 +444,14 @@ def design_audit(
         "blinded": True,
         "strata": strata_meta,
     }
+    if n_plant:
+        planted = [int(gold) for flag, gold in zip(is_seed, combined["_seed_gold"].tolist()) if flag]
+        meta["seed_planting"] = {
+            "pool_size": int(len(seed_pool)),
+            "n_planted": int(n_plant),
+            "n_correct": int(sum(planted)),
+            "n_wrong": int(n_plant - sum(planted)),
+        }
     meta.update(extra_meta or {})
     alloc_map = {stratum_label(keys[i]): int(alloc[j]) for j, i in enumerate(target_idx)}
     return Design(sheet=sheet, key=key, responses=responses, meta=meta, allocation_per_stratum=alloc_map)
@@ -342,7 +471,9 @@ wrong, so they need to be made independently and carefully.
   The sheet shows only the last part of each response.
 
 The `trace_id` values are random codes assigned for this audit. They carry
-no information about the trace or the automatic verifier.
+no information about the trace or the automatic verifier. Some items may be
+included to check labeling consistency. They look like every other item and
+the same rules apply, so label them the same way.
 
 Do not open any other files you were sent by mistake (in particular, a key
 file). If you receive one, tell the organizer without reading it.
@@ -413,6 +544,156 @@ def write_design(design: Design, out_dir: str | Path) -> dict[str, str]:
     return paths
 
 
+def _key_seed_flags(key: pd.DataFrame) -> list[bool]:
+    """Read the optional is_seed column of a key file as booleans."""
+    if "is_seed" not in key.columns:
+        if "seed_gold" in key.columns:
+            raise AuditError("key has seed_gold but no is_seed column")
+        return [False] * len(key)
+    flags: list[bool] = []
+    for i, value in enumerate(key["is_seed"].tolist()):
+        if isinstance(value, (bool, np.bool_)):
+            flags.append(bool(value))
+            continue
+        number = None
+        if not _is_blank(value):
+            try:
+                number = float(value)
+            except (TypeError, ValueError):
+                number = None
+        if number == 0.0:
+            flags.append(False)
+        elif number == 1.0:
+            flags.append(True)
+        else:
+            raise AuditError(f"key row {i} has is_seed={value!r}; expected 0 or 1")
+    return flags
+
+
+def _key_seed_golds(key: pd.DataFrame, flags: list[bool]) -> list[int | None]:
+    """Read the known gold labels of seed rows in a key file."""
+    if any(flags) and "seed_gold" not in key.columns:
+        raise AuditError("key marks seed rows but has no seed_gold column")
+    if "seed_gold" not in key.columns:
+        return [None] * len(key)
+    golds: list[int | None] = []
+    for i, (flag, value) in enumerate(zip(flags, key["seed_gold"].tolist())):
+        if not flag:
+            golds.append(None)
+            continue
+        try:
+            gold = normalize_label(value)
+        except AuditError as exc:
+            raise AuditError(f"key row {i} has an invalid seed_gold {value!r}") from exc
+        if gold not in (0, 1):
+            raise AuditError(f"key row {i} needs seed_gold 1 (correct) or 0 (wrong), got {value!r}")
+        golds.append(int(gold))
+    return golds
+
+
+def _score_seed_rater(
+    seed_map: dict[str, int], sheet_answers: dict[str, object], uncertain_as: str
+) -> dict:
+    """Compare one rater's answers on seeded items with their known labels."""
+    n_scored = 0
+    n_correct_calls = 0
+    n_uncertain = 0
+    n_missing = 0
+    misses = 0
+    wrong_seeds = 0
+    false_alarms = 0
+    correct_seeds = 0
+    for sheet_tid, gold in seed_map.items():
+        raw = sheet_answers.get(sheet_tid, MISSING)
+        if raw is MISSING:
+            n_missing += 1
+            continue
+        if raw == UNCERTAIN:
+            n_uncertain += 1
+            if uncertain_as == "wrong":
+                raw = 0
+            elif uncertain_as == "correct":
+                raw = 1
+            else:
+                continue
+        n_scored += 1
+        if gold == 0:
+            wrong_seeds += 1
+            if raw == 1:
+                misses += 1
+        else:
+            correct_seeds += 1
+            if raw == 0:
+                false_alarms += 1
+        if raw == gold:
+            n_correct_calls += 1
+    accuracy = n_correct_calls / n_scored if n_scored else None
+    accuracy_ci = None
+    if n_scored:
+        accuracy_ci = [
+            cp_lower(n_correct_calls, n_scored, 0.025),
+            cp_upper(n_correct_calls, n_scored, 0.025),
+        ]
+    return {
+        "n_seeds": len(seed_map),
+        "n_scored": n_scored,
+        "n_uncertain": n_uncertain,
+        "n_missing": n_missing,
+        "accuracy": accuracy,
+        "accuracy_ci95": accuracy_ci,
+        "misses": misses,
+        "wrong_seeds": wrong_seeds,
+        "miss_rate": misses / wrong_seeds if wrong_seeds else None,
+        "miss_rate_upper95": cp_upper(misses, wrong_seeds, 0.05) if wrong_seeds else None,
+        "false_alarms": false_alarms,
+        "correct_seeds": correct_seeds,
+        "false_alarm_rate": false_alarms / correct_seeds if correct_seeds else None,
+        "false_alarm_rate_upper95": (
+            cp_upper(false_alarms, correct_seeds, 0.05) if correct_seeds else None
+        ),
+    }
+
+
+def _seed_check_warnings(name: str, check: dict, uncertain_as: str) -> list[str]:
+    warnings: list[str] = []
+    if check["n_missing"]:
+        warnings.append(
+            f"{name}: {check['n_missing']} of {check['n_seeds']} seeded items had no label; "
+            "seed statistics use the remaining items."
+        )
+    if uncertain_as == "exclude" and check["n_uncertain"]:
+        warnings.append(
+            f"{name}: {check['n_uncertain']} seeded items were marked UNCERTAIN and left out of "
+            "seed scoring."
+        )
+    if check["n_scored"] == 0:
+        warnings.append(f"{name}: no seeded items could be scored, so seed accuracy is unknown.")
+        return warnings
+    if check["wrong_seeds"] == 0:
+        warnings.append(f"{name}: no wrong seeded items were scored, so misses cannot be estimated.")
+    elif check["wrong_seeds"] < 5:
+        warnings.append(
+            f"{name}: only {check['wrong_seeds']} wrong seeded items were scored; the miss rate "
+            "is too imprecise to rely on."
+        )
+    if check["correct_seeds"] == 0:
+        warnings.append(
+            f"{name}: no correct seeded items were scored, so false alarms cannot be estimated."
+        )
+    elif check["correct_seeds"] < 5:
+        warnings.append(
+            f"{name}: only {check['correct_seeds']} correct seeded items were scored; the "
+            "false-alarm rate is too imprecise to rely on."
+        )
+    lower = check["accuracy_ci95"][0]
+    if lower < 0.9:
+        warnings.append(
+            f"{name}: the 95% confidence interval for seed accuracy starts at {lower:.3f}, "
+            "below 0.90."
+        )
+    return warnings
+
+
 def _prepare_sheet(df: pd.DataFrame, role: str, key_ids: set[str]) -> dict[str, object]:
     if "trace_id" not in df.columns:
         raise AuditError(f"{role} sheet has no trace_id column")
@@ -454,6 +735,12 @@ def ingest_labels(
     them to 1, and "exclude" leaves them unresolved. Items where two raters
     still disagree, or where no usable label exists, raise an error unless
     `allow_unresolved` is set, in which case they are dropped and counted.
+
+    If the key marks seeded check items (`is_seed` and `seed_gold` columns,
+    added by `design_audit` when seed items are planted), those rows are not
+    resolved into labels. Instead each rater's answers on them are scored
+    against their known gold labels, reported under `seed_check`, and never
+    raise the unresolved-items error.
     """
     if "trace_id" not in key.columns:
         raise AuditError("key file has no trace_id column")
@@ -464,6 +751,9 @@ def ingest_labels(
         raise AuditError("key file repeats trace ids")
     if len(real_ids) == 0:
         raise AuditError("key file has no rows")
+    seed_flags = _key_seed_flags(key)
+    seed_golds = _key_seed_golds(key, seed_flags)
+    n_seed_key = sum(seed_flags)
 
     if "blind_id" in key.columns:
         sheet_ids = key["blind_id"].astype(str).tolist()
@@ -483,6 +773,10 @@ def ingest_labels(
     a_map = _prepare_sheet(rater_a, "rater A", allowed_sheet)
     two_raters = rater_b is not None
     b_map = _prepare_sheet(rater_b, "rater B", allowed_sheet) if two_raters else {}
+    seed_map: dict[str, int] = {}
+    for sheet_tid, flag, gold in zip(sheet_ids, seed_flags, seed_golds):
+        if flag:
+            seed_map[sheet_tid] = int(gold)
     adj_map: dict[str, int] = {}
     if adjudication is not None:
         if "trace_id" not in adjudication.columns:
@@ -535,7 +829,9 @@ def ingest_labels(
     kappa_pairs_b: list[int] = []
     tally = {"a": {1: 0, 0: 0, UNCERTAIN: 0, MISSING: 0}, "b": {1: 0, 0: 0, UNCERTAIN: 0, MISSING: 0}}
 
-    for real_tid, sheet_tid in zip(real_ids, sheet_ids):
+    for real_tid, sheet_tid, is_seed in zip(real_ids, sheet_ids, seed_flags):
+        if is_seed:
+            continue
         raw_a = a_map.get(sheet_tid, MISSING)
         raw_b = b_map.get(sheet_tid, MISSING) if two_raters else MISSING
         tally["a"][raw_a] += 1
@@ -635,8 +931,27 @@ def ingest_labels(
             out[name] = v
         return out
 
+    seed_check = None
+    if seed_map:
+        a_check = _score_seed_rater(seed_map, a_map, uncertain_as)
+        b_check = _score_seed_rater(seed_map, b_map, uncertain_as) if two_raters else None
+        seed_warnings = _seed_check_warnings("rater A", a_check, uncertain_as)
+        if b_check is not None:
+            seed_warnings += _seed_check_warnings("rater B", b_check, uncertain_as)
+        seed_wrong = sum(1 for gold in seed_map.values() if gold == 0)
+        seed_check = {
+            "n_seeds": len(seed_map),
+            "n_seeds_wrong": seed_wrong,
+            "n_seeds_correct": len(seed_map) - seed_wrong,
+            "uncertain_as": uncertain_as,
+            "rater_a": a_check,
+            "rater_b": b_check,
+            "warnings": seed_warnings,
+        }
+
     report = {
         "n_key": len(real_ids),
+        "n_seed_key": int(n_seed_key),
         "n_resolved": int(len(labels)),
         "n_excluded": len(unresolved),
         "excluded_ids": [tid for tid, _ in unresolved],
@@ -656,6 +971,7 @@ def ingest_labels(
         "rater_b": _tally(tally["b"]) if two_raters else None,
         "uncertain_as": uncertain_as,
         "allow_unresolved": bool(allow_unresolved),
+        "seed_check": seed_check,
     }
     return IngestResult(labels=labels, report=report)
 
@@ -709,9 +1025,29 @@ def labels_digest(labels: pd.DataFrame) -> str:
     return "sha256:" + h.hexdigest()
 
 
+def _seed_accuracy_text(check: dict) -> str:
+    if check["accuracy"] is None:
+        return "n/a"
+    lo, hi = check["accuracy_ci95"]
+    return f"{pct(check['accuracy'])} ({pct(lo)} to {pct(hi)})"
+
+
+def _seed_error_text(count: int, total: int, rate, upper) -> str:
+    if total == 0:
+        return "n/a"
+    return f"{count} of {total} ({pct(rate)}; upper 95% {pct(upper)})"
+
+
 def ingest_report_markdown(report: dict) -> str:
     lines = ["# Audit ingestion report", ""]
-    lines.append(f"- Items in key: {report['n_key']}")
+    n_seed = report.get("n_seed_key", 0)
+    if n_seed:
+        lines.append(
+            f"- Items in key: {report['n_key']} "
+            f"({report['n_key'] - n_seed} audit items, {n_seed} seeded check items)"
+        )
+    else:
+        lines.append(f"- Items in key: {report['n_key']}")
     lines.append(f"- Labels resolved: {report['n_resolved']}")
     lines.append(f"- Items excluded: {report['n_excluded']}")
     if report["n_excluded"]:
@@ -739,6 +1075,70 @@ def ingest_report_markdown(report: dict) -> str:
         lines.append("")
         lines.append("A pilot with kappa below roughly 0.6 usually means the instructions or the")
         lines.append("rater pool need work before spending labels on the main audit.")
+    seed_check = report.get("seed_check")
+    if seed_check:
+        lines.append("")
+        lines.append("## Seeded rater check")
+        lines.append("")
+        lines.append(
+            f"{seed_check['n_seeds']} planted items with known labels "
+            f"({seed_check['n_seeds_correct']} correct, {seed_check['n_seeds_wrong']} wrong) "
+            "were mixed into the sheet. They are not part of the resolved labels."
+        )
+        if seed_check["uncertain_as"] == "exclude":
+            lines.append("UNCERTAIN entries on seeded items were left out of scoring.")
+        else:
+            lines.append(
+                f"UNCERTAIN entries on seeded items were scored as {seed_check['uncertain_as']}."
+            )
+        lines.append("")
+        rows = []
+        for name, key_name in (("A", "rater_a"), ("B", "rater_b")):
+            check = seed_check.get(key_name)
+            if check is None:
+                continue
+            rows.append(
+                [
+                    name,
+                    f"{check['n_scored']} of {check['n_seeds']}",
+                    _seed_accuracy_text(check),
+                    _seed_error_text(
+                        check["misses"],
+                        check["wrong_seeds"],
+                        check["miss_rate"],
+                        check["miss_rate_upper95"],
+                    ),
+                    _seed_error_text(
+                        check["false_alarms"],
+                        check["correct_seeds"],
+                        check["false_alarm_rate"],
+                        check["false_alarm_rate_upper95"],
+                    ),
+                ]
+            )
+        lines.append(
+            table(
+                [
+                    "Rater",
+                    "Scored",
+                    "Accuracy (95% CI)",
+                    "Missed wrong seeds",
+                    "False alarms on correct seeds",
+                ],
+                rows,
+            )
+        )
+        lines.append("")
+        lines.append(
+            "Accuracy intervals are two-sided 95% Clopper-Pearson intervals; miss and "
+            "false-alarm limits are one-sided 95% upper limits. This check is advisory: "
+            "it does not adjust any certificate for rater error."
+        )
+        if seed_check["warnings"]:
+            lines.append("")
+            lines.append("Warnings:")
+            for warning in seed_check["warnings"]:
+                lines.append(f"- {warning}")
     if report["n_excluded"]:
         lines.append("")
         lines.append("Excluded items were dropped for a reason that can depend on the response")

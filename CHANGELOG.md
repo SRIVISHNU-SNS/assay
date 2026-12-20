@@ -6,6 +6,24 @@ All notable changes to Assay are recorded in this file. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Seeded rater checks: `design_audit(..., seed_items=..., n_seeds=...)` and
+  `assay design --seed-items/--n-seeds` shuffle items with known gold labels
+  into the blinded sheet under the same blind ids as audit items. When seeds
+  are planted, the sheet gains no new columns and the private key gains
+  `is_seed` and `seed_gold`; `design.json` records `n_seeds` and a
+  `seed_planting` summary. The audit sample is drawn exactly as before, and
+  designs without seeds write the same files as before.
+- Seed scoring at ingest: `assay ingest` reports a "Seeded rater check"
+  section with each rater's accuracy and two-sided 95% Clopper-Pearson
+  interval, miss and false-alarm rates with one-sided 95% upper limits, and
+  advisory warnings when seeds are missing, counts are small, or the accuracy
+  interval is weak. `ingest_labels` reports gain `n_seed_key` and
+  `seed_check`; seeded rows are excluded from resolved labels, rater tallies,
+  and kappa. Rater instructions note that some items may be consistency
+  checks.
+
 ## [0.1.0] - 2026-12-20
 
 First public release. The API and the certificate schema may change before

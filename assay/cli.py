@@ -113,6 +113,7 @@ def cmd_design(args) -> int:
     elif args.pilot_labels:
         raise AuditError("--pilot-labels is only used together with --for-cert")
 
+    seed_items = read_table(args.seed_items) if args.seed_items else None
     design = design_audit(
         corpus,
         args.n,
@@ -123,12 +124,21 @@ def cmd_design(args) -> int:
         exclude_trace_ids=exclude,
         stage=stage,
         extra_meta=extra,
+        seed_items=seed_items,
+        n_seeds=args.n_seeds,
     )
     paths = write_design(design, args.out)
     print(
         f"Wrote {design.meta['n_sampled']} sampled labels to {args.out} "
         f"(stage: {design.meta['stage']}, allocation: {args.allocation}, seed: {args.seed})."
     )
+    if design.meta.get("n_seeds"):
+        planting = design.meta.get("seed_planting", {})
+        print(
+            f"Planted {design.meta['n_seeds']} seeded check items with known labels "
+            f"({planting.get('n_correct', 0)} correct, {planting.get('n_wrong', 0)} wrong); "
+            f"the sheet has {len(design.sheet)} rows in total."
+        )
     print("")
     print("Give the rater sheet.csv, the responses folder, and RATER_INSTRUCTIONS.md to the rater.")
     print("Keep key.csv private; it is only needed for `assay ingest`.")
@@ -309,6 +319,15 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--allocation", choices=["equal", "proportional", "sqrt"], default="equal")
     p.add_argument("--seed", type=int, default=0)
     p.add_argument("--response-tail", type=int, default=3000, help="characters of each response to show in the sheet")
+    p.add_argument(
+        "--seed-items",
+        help="table with problem, response, and gold columns to plant as a blinded rater check",
+    )
+    p.add_argument(
+        "--n-seeds",
+        type=int,
+        help="how many seed items to plant (default: all rows of --seed-items)",
+    )
     p.add_argument("--out", required=True, help="directory for sheet.csv, key.csv, and responses/")
     p.add_argument("--for-cert", action="store_true", help="draw a certification sample for a pilot rule")
     p.add_argument("--pilot-labels", help="pilot labels file; used with --for-cert")

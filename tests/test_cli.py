@@ -394,3 +394,135 @@ def test_plan_convert_and_plugin_cli(tmp_path, capsys):
     )
     out = capsys.readouterr().out
     assert out.startswith("VALID") and "no guarantee claimed (plugin method)" in out
+
+
+def test_cli_seeded_design_and_ingest(tmp_path, capsys):
+    corpus_path = tmp_path / "corpus.csv"
+    traces_from_prompts(standard_prompts()).to_csv(corpus_path, index=False)
+    seed_rows = [
+        {
+            "problem": f"seed problem {i}",
+            "response": f"seed response {i}",
+            "gold": 0 if i < 5 else 1,
+        }
+        for i in range(10)
+    ]
+    seeds_path = tmp_path / "seeds.csv"
+    pd.DataFrame(seed_rows).to_csv(seeds_path, index=False)
+
+    design_dir = tmp_path / "seeded_design"
+    assert (
+        main(
+            [
+                "design",
+                str(corpus_path),
+                "--n",
+                "6",
+                "--seed",
+                "1",
+                "--seed-items",
+                str(seeds_path),
+                "--n-seeds",
+                "4",
+                "--out",
+                str(design_dir),
+            ]
+        )
+        == 0
+    )
+    out = capsys.readouterr().out
+    assert "Wrote 6 sampled labels" in out
+    assert "Planted 4 seeded check items" in out and "the sheet has 10 rows in total" in out
+    sheet = pd.read_csv(design_dir / "sheet.csv", dtype={"trace_id": str}, keep_default_na=False)
+    assert len(sheet) == 10
+    assert "is_seed" not in sheet.columns and "seed_gold" not in sheet.columns
+    key = pd.read_csv(design_dir / "key.csv", dtype={"trace_id": str, "blind_id": str})
+    assert len(key) == 10 and int(key["is_seed"].sum()) == 4
+    meta = json.loads((design_dir / "design.json").read_text(encoding="utf-8"))
+    assert meta["n_sampled"] == 6 and meta["n_seeds"] == 4
+    assert meta["seed_planting"]["pool_size"] == 10
+    assert len(list((design_dir / "responses").glob("*.txt"))) == 10
+
+    # rater marks everything correct, so the planted wrong seeds are missed
+    filled = _fill(design_dir / "sheet.csv", design_dir / "key.csv", lambda tid: 1)
+    labels_path = tmp_path / "labels.csv"
+    assert (
+        main(
+            [
+                "ingest",
+                "--key",
+                str(design_dir / "key.csv"),
+                "--rater-a",
+                str(filled),
+                "--out",
+                str(labels_path),
+            ]
+        )
+        == 0
+    )
+    out = capsys.readouterr().out
+    assert "Items in key: 10 (6 audit items, 4 seeded check items)" in out
+    assert "## Seeded rater check" in out
+    assert "Wrote 6 resolved labels" in out
+    labels = pd.read_csv(labels_path, dtype={"trace_id": str})
+    assert len(labels) == 6 and not labels["trace_id"].str.startswith("seed:").any()
+
+    # omitting --n-seeds plants the whole pool
+    all_dir = tmp_path / "all_seeds"
+    assert (
+        main(
+            [
+                "design",
+                str(corpus_path),
+                "--n",
+                "2",
+                "--seed-items",
+                str(seeds_path),
+                "--out",
+                str(all_dir),
+            ]
+        )
+        == 0
+    )
+    out = capsys.readouterr().out
+    assert "Planted 10 seeded check items" in out and "the sheet has 12 rows in total" in out
+
+    assert (
+        main(["design", str(corpus_path), "--n", "2", "--n-seeds", "4", "--out", str(tmp_path / "x")])
+        == 2
+    )
+    assert "seed_items" in capsys.readouterr().err
+    assert (
+        main(
+            [
+                "design",
+                str(corpus_path),
+                "--n",
+                "2",
+                "--seed-items",
+                str(tmp_path / "nope.csv"),
+                "--out",
+                str(tmp_path / "x"),
+            ]
+        )
+        == 2
+    )
+    assert "not found" in capsys.readouterr().err
+    bad_seeds = tmp_path / "bad_seeds.csv"
+    pd.DataFrame({"problem": ["p"], "gold": [1]}).to_csv(bad_seeds, index=False)
+    assert (
+        main(
+            [
+                "design",
+                str(corpus_path),
+                "--n",
+                "2",
+                "--seed-items",
+                str(bad_seeds),
+                "--out",
+                str(tmp_path / "x"),
+            ]
+        )
+        == 2
+    )
+    assert "missing required columns" in capsys.readouterr().err
