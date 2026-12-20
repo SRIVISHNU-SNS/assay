@@ -8,6 +8,7 @@ import pandas as pd
 from assay.certify import audit_counts, candidate_masks, choose_rule, plugin_scores, simultaneous_bounds
 from assay.corpus import Corpus, stratum_label
 from assay.format import num, pct, table
+from assay.judge import JudgeScreen, screen_corpus, screening_block
 from assay.stats import weighted_mean
 
 SENSITIVITY_FPR = (0.01, 0.02, 0.05, 0.10, 0.15, 0.20, 0.30)
@@ -149,6 +150,37 @@ def _sensitivity_section(corpus: Corpus, budget: float) -> list[str]:
     return lines
 
 
+def _screening_section(corpus: Corpus, screen) -> list[str]:
+    block = screening_block(screen)
+    lines = ["## Judge screening", ""]
+    lines.append(
+        f"The judge labeled {block['n_clean']:,} of {block['n_accepted']:,} accepted traces 1 "
+        f"(candidate for retention); {block['n_flagged']:,} were flagged "
+        f"({block['n_uncertain']:,} as UNCERTAIN) and are left out of the audited pool."
+    )
+    lines.append(f"Judge labels digest: `{block['labels_digest']}`.")
+    lines.append("")
+    rows = []
+    for i, key in enumerate(corpus.keys):
+        rows.append(
+            [
+                f"`{stratum_label(key)}`",
+                f"{int(screen.accepted_counts[i]):,}",
+                f"{int(screen.clean_counts[i]):,}",
+                f"{int(screen.flagged_counts[i]):,}",
+            ]
+        )
+    lines.append(table(["Stratum", "Accepted", "Judge-clean", "Flagged"], rows))
+    lines.append("")
+    lines.append(
+        "Judge accuracy is not assumed. The judge only fixes the finite pool the human audit "
+        "samples from and retention covers: flagged traces are left out of the retained pool, "
+        "while errors the judge missed remain for the audit to find."
+    )
+    lines.append("")
+    return lines
+
+
 def _audit_section(
     corpus: Corpus,
     labels: pd.DataFrame,
@@ -157,39 +189,55 @@ def _audit_section(
     delta: float,
     rule: str,
     simultaneous: str,
+    screen=None,
 ) -> list[str]:
-    counts = audit_counts(corpus, labels)
+    counts = audit_counts(corpus, labels, screen=screen)
     estimates = plugin_scores(counts)
     upper, alpha = simultaneous_bounds(counts, delta, simultaneous)
     W = counts.weights
-    total = float(W.sum())
+    total = counts.total_weight if counts.total_weight is not None else float(W.sum())
 
     lines = ["## Audit", ""]
     lines.append(
         f"{int(counts.n_labels)} labels, {int(counts.n_wrong)} of them wrong "
         f"({pct(counts.n_wrong / counts.n_labels)} of labelled traces)."
     )
+    if screen is not None:
+        lines.append(
+            f"Labels come from the judge-clean pool ({int(W.sum()):,} traces); judge-flagged "
+            "accepted traces are neither audited nor retained."
+        )
     lines.append("")
     rows = []
     for i, key in enumerate(counts.keys):
         n_i = int(counts.n[i])
-        rows.append(
-            [
-                f"`{stratum_label(key)}`",
-                f"{int(W[i]):,}",
-                n_i,
-                int(counts.x[i]),
-                pct(counts.x[i] / n_i, 2) if n_i else "n/a",
-                pct(estimates[i], 2),
-                num(upper[i], 4) if n_i else "n/a",
-            ]
-        )
-    lines.append(
-        table(
-            ["Stratum", "Weight", "Audited", "Wrong", "Raw rate", "Smoothed estimate", "Upper bound"],
-            rows,
-        )
-    )
+        row = [f"`{stratum_label(key)}`"]
+        if screen is not None:
+            row += [f"{int(screen.accepted_counts[i]):,}", f"{int(screen.flagged_counts[i]):,}"]
+        row += [
+            f"{int(W[i]):,}",
+            n_i,
+            int(counts.x[i]),
+            pct(counts.x[i] / n_i, 2) if n_i else "n/a",
+            pct(estimates[i], 2),
+            num(upper[i], 4) if n_i else "n/a",
+        ]
+        rows.append(row)
+    if screen is not None:
+        headers = [
+            "Stratum",
+            "Accepted",
+            "Flagged",
+            "Clean weight",
+            "Audited",
+            "Wrong",
+            "Raw rate",
+            "Smoothed estimate",
+            "Upper bound",
+        ]
+    else:
+        headers = ["Stratum", "Weight", "Audited", "Wrong", "Raw rate", "Smoothed estimate", "Upper bound"]
+    lines.append(table(headers, rows))
     lines.append("")
     lines.append(
         f"Upper bounds hold simultaneously over all strata at confidence {pct(1.0 - delta, 0)} "
@@ -197,13 +245,15 @@ def _audit_section(
     )
     lines.append("")
 
+    unaudited = (counts.n == 0) & (W > 0)
     if counts.n_labels > 0:
         tau_uni = weighted_mean(estimates, W)
         prompt_weights = W / np.array([int(k[2]) for k in counts.keys], dtype=float)
         tau_bal = weighted_mean(estimates, prompt_weights)
-        caveat = " (unaudited strata count as wholly wrong)" if (counts.n == 0).any() else ""
+        caveat = " (unaudited strata count as wholly wrong)" if unaudited.any() else ""
+        pool_name = "judge-clean pool" if screen is not None else "full accepted pool"
         lines.append(
-            f"Smoothed estimate of the wrong rate of the full accepted pool{caveat}: {pct(tau_uni, 2)} "
+            f"Smoothed estimate of the wrong rate of the {pool_name}{caveat}: {pct(tau_uni, 2)} "
             f"when every accepted trace counts once, {pct(tau_bal, 2)} when prompts are weighted equally."
         )
         lines.append("")
@@ -246,18 +296,32 @@ def _audit_section(
         )
     else:
         kept = choice["retained_weight"]
-        lines.append(
-            f"Certified rule: keep {choice['candidates'][choice['chosen']]['name']}; "
-            f"{int(round(kept)):,} accepted traces ({pct(kept / total)}) with an upper bound of "
-            f"{pct(choice['risk_score'], 2)} wrong, at {pct(1.0 - delta, 0)} confidence."
-        )
+        if screen is None:
+            lines.append(
+                f"Certified rule: keep {choice['candidates'][choice['chosen']]['name']}; "
+                f"{int(round(kept)):,} accepted traces ({pct(kept / total)}) with an upper bound of "
+                f"{pct(choice['risk_score'], 2)} wrong, at {pct(1.0 - delta, 0)} confidence."
+            )
+        else:
+            lines.append(
+                f"Certified rule: keep {choice['candidates'][choice['chosen']]['name']}; "
+                f"{int(round(kept)):,} judge-clean accepted traces ({pct(kept / total)} of all "
+                f"accepted traces) with an upper bound of {pct(choice['risk_score'], 2)} wrong, "
+                f"at {pct(1.0 - delta, 0)} confidence."
+            )
     lines.append("")
-    if (counts.n == 0).any():
-        missing = [stratum_label(k) for k, n_i in zip(counts.keys, counts.n) if n_i == 0]
-        lines.append(
+    if unaudited.any():
+        missing = [
+            stratum_label(k)
+            for k, n_i, eligible in zip(counts.keys, counts.n, W > 0)
+            if eligible and n_i == 0
+        ]
+        prefix = (
             "Strata with no labels get an upper bound of 1.0 and cannot be certified into the kept set: "
-            + ", ".join(missing)
+            if screen is None
+            else "Judge-clean strata with no labels get an upper bound of 1.0 and cannot be certified into the kept set: "
         )
+        lines.append(prefix + ", ".join(missing))
         lines.append("")
     return lines
 
@@ -270,18 +334,32 @@ def build_report(
     delta: float = 0.1,
     rule: str = "threshold",
     simultaneous: str = "bonferroni",
+    judge_labels: pd.DataFrame | JudgeScreen | None = None,
 ) -> str:
-    """Render a markdown report for a corpus, optionally with audit labels."""
+    """Render a markdown report for a corpus, optionally with audit labels.
+
+    With `judge_labels`, the report describes the judge screen and, when
+    audit labels are also given, evaluates the judge-clean pool.
+    """
+    screen = screen_corpus(corpus, judge_labels) if judge_labels is not None else None
     lines = ["# Assay report", ""]
     lines.extend(_corpus_section(corpus))
     lines.extend(_strata_section(corpus))
     lines.extend(_weighting_section(corpus))
+    if screen is not None:
+        lines.extend(_screening_section(corpus, screen))
     if labels is None:
         lines.extend(_sensitivity_section(corpus, budget))
     else:
         lines.extend(
             _audit_section(
-                corpus, labels, budget=budget, delta=delta, rule=rule, simultaneous=simultaneous
+                corpus,
+                labels,
+                budget=budget,
+                delta=delta,
+                rule=rule,
+                simultaneous=simultaneous,
+                screen=screen,
             )
         )
     return "\n".join(lines).rstrip() + "\n"

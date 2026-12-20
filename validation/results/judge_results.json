@@ -1,0 +1,310 @@
+{
+  "config": {
+    "budget": 0.07,
+    "delta": 0.1,
+    "replicates": 1000,
+    "seed_base": 2027,
+    "judge_seed": 551,
+    "labels": 400,
+    "small_labels": 200,
+    "allocation": "equal",
+    "rule": "threshold",
+    "simultaneous": "bonferroni",
+    "uci_confidence": 0.95
+  },
+  "corpus": {
+    "n_prompts": 700,
+    "n_traces": 1800,
+    "n_accepted": 1400,
+    "digest": "sha256:0c2037778ee556eb8074d87c719f0d46b2463ea941f6b41280a5e6f14e4dcf8f"
+  },
+  "strata": [
+    {
+      "stratum": "K=2,S=1",
+      "accepted": 300,
+      "wrong": 75,
+      "true_wrong_rate": 0.25
+    },
+    {
+      "stratum": "K=2,S=2",
+      "accepted": 400,
+      "wrong": 8,
+      "true_wrong_rate": 0.02
+    },
+    {
+      "stratum": "K=4,S=3",
+      "accepted": 300,
+      "wrong": 36,
+      "true_wrong_rate": 0.12
+    },
+    {
+      "stratum": "K=4,S=4",
+      "accepted": 400,
+      "wrong": 6,
+      "true_wrong_rate": 0.015
+    }
+  ],
+  "judges": [
+    {
+      "profile": "useful",
+      "note": "Catches 70% of wrong traces and falsely flags 10% of correct traces.",
+      "probability_clean_given_wrong": 0.3,
+      "probability_clean_given_correct": 0.9,
+      "screening": {
+        "labels_digest": "sha256:622c5fc74938ec619490bfd5a14fba11498328d1cb070dc128356213ab7ea955",
+        "n_accepted": 1400,
+        "n_clean": 1190,
+        "n_flagged": 210,
+        "n_uncertain": 0,
+        "keep_rule": "judge_label = 1"
+      },
+      "strata": [
+        {
+          "stratum": "K=2,S=1",
+          "accepted": 300,
+          "wrong_accepted": 75,
+          "clean": 217,
+          "wrong_clean": 18,
+          "true_clean_wrong_rate": 0.08294930875576037
+        },
+        {
+          "stratum": "K=2,S=2",
+          "accepted": 400,
+          "wrong_accepted": 8,
+          "clean": 357,
+          "wrong_clean": 3,
+          "true_clean_wrong_rate": 0.008403361344537815
+        },
+        {
+          "stratum": "K=4,S=3",
+          "accepted": 300,
+          "wrong_accepted": 36,
+          "clean": 248,
+          "wrong_clean": 13,
+          "true_clean_wrong_rate": 0.05241935483870968
+        },
+        {
+          "stratum": "K=4,S=4",
+          "accepted": 400,
+          "wrong_accepted": 6,
+          "clean": 368,
+          "wrong_clean": 0,
+          "true_clean_wrong_rate": 0.0
+        }
+      ],
+      "true_wrong_rate_of_clean_pool": 0.02857142857142857
+    },
+    {
+      "profile": "uninformative",
+      "note": "Labels 60% of traces clean regardless of whether they are wrong. No signal.",
+      "probability_clean_given_wrong": 0.6,
+      "probability_clean_given_correct": 0.6,
+      "screening": {
+        "labels_digest": "sha256:9ac8e9a10ec1798f37ea72150cc4831a5e129c2d31e68e5989bd8f3a877b8f79",
+        "n_accepted": 1400,
+        "n_clean": 840,
+        "n_flagged": 560,
+        "n_uncertain": 0,
+        "keep_rule": "judge_label = 1"
+      },
+      "strata": [
+        {
+          "stratum": "K=2,S=1",
+          "accepted": 300,
+          "wrong_accepted": 75,
+          "clean": 181,
+          "wrong_clean": 49,
+          "true_clean_wrong_rate": 0.27071823204419887
+        },
+        {
+          "stratum": "K=2,S=2",
+          "accepted": 400,
+          "wrong_accepted": 8,
+          "clean": 234,
+          "wrong_clean": 3,
+          "true_clean_wrong_rate": 0.01282051282051282
+        },
+        {
+          "stratum": "K=4,S=3",
+          "accepted": 300,
+          "wrong_accepted": 36,
+          "clean": 174,
+          "wrong_clean": 18,
+          "true_clean_wrong_rate": 0.10344827586206896
+        },
+        {
+          "stratum": "K=4,S=4",
+          "accepted": 400,
+          "wrong_accepted": 6,
+          "clean": 251,
+          "wrong_clean": 6,
+          "true_clean_wrong_rate": 0.02390438247011952
+        }
+      ],
+      "true_wrong_rate_of_clean_pool": 0.09047619047619047
+    },
+    {
+      "profile": "adversarial",
+      "note": "Catches only 10% of wrong traces but flags 60% of correct traces, so the clean pool is dirtier than the accepted pool.",
+      "probability_clean_given_wrong": 0.9,
+      "probability_clean_given_correct": 0.4,
+      "screening": {
+        "labels_digest": "sha256:555aa6d0969e631c58b779630813f86f7f8178d508d74043f06f392d5c1e79e8",
+        "n_accepted": 1400,
+        "n_clean": 609,
+        "n_flagged": 791,
+        "n_uncertain": 0,
+        "keep_rule": "judge_label = 1"
+      },
+      "strata": [
+        {
+          "stratum": "K=2,S=1",
+          "accepted": 300,
+          "wrong_accepted": 75,
+          "clean": 146,
+          "wrong_clean": 66,
+          "true_clean_wrong_rate": 0.4520547945205479
+        },
+        {
+          "stratum": "K=2,S=2",
+          "accepted": 400,
+          "wrong_accepted": 8,
+          "clean": 163,
+          "wrong_clean": 6,
+          "true_clean_wrong_rate": 0.03680981595092025
+        },
+        {
+          "stratum": "K=4,S=3",
+          "accepted": 300,
+          "wrong_accepted": 36,
+          "clean": 143,
+          "wrong_clean": 34,
+          "true_clean_wrong_rate": 0.23776223776223776
+        },
+        {
+          "stratum": "K=4,S=4",
+          "accepted": 400,
+          "wrong_accepted": 6,
+          "clean": 157,
+          "wrong_clean": 6,
+          "true_clean_wrong_rate": 0.03821656050955414
+        }
+      ],
+      "true_wrong_rate_of_clean_pool": 0.1839080459770115
+    }
+  ],
+  "procedures": [
+    {
+      "procedure": "one-shot certified, no judge",
+      "judge_profile": "none",
+      "labels_per_replicate": 400,
+      "replicates": 1000,
+      "n_certified": 866,
+      "p_certified": 0.866,
+      "n_bound_violations": 0,
+      "bound_violation_rate": 0.0,
+      "bound_violation_uci95": 0.002991249545095295,
+      "n_budget_violations": 0,
+      "budget_violation_rate": 0.0,
+      "budget_violation_uci95": 0.002991249545095295,
+      "mean_kept_share_of_accepted": 0.26642857142857135,
+      "mean_kept_share_when_certified": 0.30765423952490917,
+      "mean_true_risk_when_certified": 0.01633634264119253,
+      "mean_bound_when_certified": 0.050069284064665126,
+      "retained_sets": {
+        "K=2,S=2+K=4,S=3+K=4,S=4": 38,
+        "K=4,S=4": 828
+      }
+    },
+    {
+      "procedure": "one-shot certified, useful judge",
+      "judge_profile": "useful",
+      "labels_per_replicate": 400,
+      "replicates": 1000,
+      "n_certified": 1000,
+      "p_certified": 1.0,
+      "n_bound_violations": 0,
+      "bound_violation_rate": 0.0,
+      "bound_violation_uci95": 0.002991249545095295,
+      "n_budget_violations": 0,
+      "budget_violation_rate": 0.0,
+      "budget_violation_uci95": 0.002991249545095295,
+      "mean_kept_share_of_accepted": 0.7918607142857143,
+      "mean_kept_share_when_certified": 0.7918607142857143,
+      "mean_true_risk_when_certified": 0.024178828365878733,
+      "mean_bound_when_certified": 0.061669741163590856,
+      "retained_sets": {
+        "K=2,S=1+K=2,S=2+K=4,S=3+K=4,S=4": 650,
+        "K=2,S=2+K=4,S=3+K=4,S=4": 341,
+        "K=4,S=4": 9
+      }
+    },
+    {
+      "procedure": "one-shot certified, useful judge, half labels",
+      "judge_profile": "useful",
+      "labels_per_replicate": 200,
+      "replicates": 1000,
+      "n_certified": 1000,
+      "p_certified": 1.0,
+      "n_bound_violations": 0,
+      "bound_violation_rate": 0.0,
+      "bound_violation_uci95": 0.002991249545095295,
+      "n_budget_violations": 0,
+      "budget_violation_rate": 0.0,
+      "budget_violation_uci95": 0.002991249545095295,
+      "mean_kept_share_of_accepted": 0.27802499999999997,
+      "mean_kept_share_when_certified": 0.27802499999999997,
+      "mean_true_risk_when_certified": 0.0007208025787162478,
+      "mean_bound_when_certified": 0.06515192916248591,
+      "retained_sets": {
+        "K=4,S=4": 959,
+        "K=2,S=2+K=4,S=3+K=4,S=4": 31,
+        "K=4,S=3+K=4,S=4": 10
+      }
+    },
+    {
+      "procedure": "one-shot certified, uninformative judge",
+      "judge_profile": "uninformative",
+      "labels_per_replicate": 400,
+      "replicates": 1000,
+      "n_certified": 546,
+      "p_certified": 0.546,
+      "n_bound_violations": 0,
+      "bound_violation_rate": 0.0,
+      "bound_violation_uci95": 0.002991249545095295,
+      "n_budget_violations": 0,
+      "budget_violation_rate": 0.0,
+      "budget_violation_uci95": 0.002991249545095295,
+      "mean_kept_share_of_accepted": 0.14043857142857144,
+      "mean_kept_share_when_certified": 0.2572135007849294,
+      "mean_true_risk_when_certified": 0.02846802853453036,
+      "mean_bound_when_certified": 0.05488645893339713,
+      "retained_sets": {
+        "K=4,S=4": 400,
+        "K=2,S=2+K=4,S=3+K=4,S=4": 146
+      }
+    },
+    {
+      "procedure": "one-shot certified, adversarial judge (flags correct traces)",
+      "judge_profile": "adversarial",
+      "labels_per_replicate": 400,
+      "replicates": 1000,
+      "n_certified": 370,
+      "p_certified": 0.37,
+      "n_bound_violations": 24,
+      "bound_violation_rate": 0.024,
+      "bound_violation_uci95": 0.033587428098608846,
+      "n_budget_violations": 0,
+      "budget_violation_rate": 0.0,
+      "budget_violation_uci95": 0.002991249545095295,
+      "mean_kept_share_of_accepted": 0.04149285714285714,
+      "mean_kept_share_when_certified": 0.11214285714285711,
+      "mean_true_risk_when_certified": 0.03821656050955414,
+      "mean_bound_when_certified": 0.057944568772594254,
+      "retained_sets": {
+        "K=4,S=4": 370
+      }
+    }
+  ],
+  "runtime_seconds": 289.2
+}

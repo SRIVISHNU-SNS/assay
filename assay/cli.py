@@ -62,9 +62,14 @@ def _load_corpus(args):
     )
 
 
+def _load_judge_labels(args):
+    return read_table(args.judge_labels) if getattr(args, "judge_labels", None) else None
+
+
 def cmd_report(args) -> int:
     corpus = _load_corpus(args)
     labels = load_labels(args.labels) if args.labels else None
+    judge_labels = _load_judge_labels(args)
     text = build_report(
         corpus,
         labels,
@@ -72,6 +77,7 @@ def cmd_report(args) -> int:
         delta=args.delta,
         rule=args.rule,
         simultaneous=args.simultaneous,
+        judge_labels=judge_labels,
     )
     if args.out:
         Path(args.out).parent.mkdir(parents=True, exist_ok=True)
@@ -84,6 +90,7 @@ def cmd_report(args) -> int:
 
 def cmd_design(args) -> int:
     corpus = _load_corpus(args)
+    judge_labels = _load_judge_labels(args)
     target_keys = None
     exclude = None
     extra = None
@@ -93,7 +100,13 @@ def cmd_design(args) -> int:
             raise AuditError("--for-cert needs --pilot-labels so the pilot rule can be recomputed")
         pilot = load_labels(args.pilot_labels)
         pilot_result = run_oneshot(
-            corpus, pilot, budget=args.budget, delta=0.1, rule=args.rule, method="plugin"
+            corpus,
+            pilot,
+            budget=args.budget,
+            delta=0.1,
+            rule=args.rule,
+            method="plugin",
+            judge_labels=judge_labels,
         )
         mask = pilot_result.choice["mask"]
         target_keys = [pilot_result.counts.keys[i] for i in np.flatnonzero(mask)]
@@ -126,12 +139,20 @@ def cmd_design(args) -> int:
         extra_meta=extra,
         seed_items=seed_items,
         n_seeds=args.n_seeds,
+        judge_labels=judge_labels,
     )
     paths = write_design(design, args.out)
     print(
         f"Wrote {design.meta['n_sampled']} sampled labels to {args.out} "
         f"(stage: {design.meta['stage']}, allocation: {args.allocation}, seed: {args.seed})."
     )
+    screening = design.meta.get("screening")
+    if screening:
+        print(
+            f"Judge screening: {screening['n_clean']:,} of {screening['n_accepted']:,} accepted "
+            f"traces marked clean (judge label 1); {screening['n_flagged']:,} flagged "
+            f"({screening['n_uncertain']:,} as UNCERTAIN)."
+        )
     if design.meta.get("n_seeds"):
         planting = design.meta.get("seed_planting", {})
         print(
@@ -185,11 +206,20 @@ def cmd_ingest(args) -> int:
 def cmd_certify(args) -> int:
     corpus = _load_corpus(args)
     labels = load_labels(args.labels)
+    judge_labels = _load_judge_labels(args)
     if args.method == "twostage":
         if not args.pilot_labels:
             raise AuditError("--method twostage needs --pilot-labels (the pilot sample that picks the rule)")
         pilot = load_labels(args.pilot_labels)
-        result = run_twostage(corpus, pilot, labels, budget=args.budget, delta=args.delta, rule=args.rule)
+        result = run_twostage(
+            corpus,
+            pilot,
+            labels,
+            budget=args.budget,
+            delta=args.delta,
+            rule=args.rule,
+            judge_labels=judge_labels,
+        )
     else:
         if args.pilot_labels:
             raise AuditError("--pilot-labels is only used with --method twostage")
@@ -201,6 +231,7 @@ def cmd_certify(args) -> int:
             rule=args.rule,
             simultaneous=args.simultaneous,
             method="certified" if args.method == "certified" else "plugin",
+            judge_labels=judge_labels,
         )
     paths = write_certificate(result.certificate, args.out, result.keep)
     print(certificate_markdown(result.certificate), end="")
@@ -221,7 +252,10 @@ def cmd_verify(args) -> int:
     labels = load_labels(args.labels) if args.labels else None
     pilot = load_labels(args.pilot_labels) if args.pilot_labels else None
     keep = read_table(args.keep) if args.keep else None
-    result = verify_certificate(cert, corpus, labels, pilot_labels=pilot, keep=keep)
+    judge_labels = _load_judge_labels(args)
+    result = verify_certificate(
+        cert, corpus, labels, pilot_labels=pilot, keep=keep, judge_labels=judge_labels
+    )
     params = cert.get("parameters", {}) if isinstance(cert, dict) else {}
     if result.ok:
         decision = cert.get("decision", {})
@@ -247,10 +281,11 @@ def cmd_verify(args) -> int:
 
 def cmd_plan(args) -> int:
     corpus = _load_corpus(args)
+    judge_labels = _load_judge_labels(args)
     if (args.labels is None) == (args.assume_risk is None):
         raise AuditError("give exactly one of --labels (a pilot audit) or --assume-risk")
     if args.labels:
-        tau = pilot_assumed_risks(corpus, load_labels(args.labels))
+        tau = pilot_assumed_risks(corpus, load_labels(args.labels), judge_labels=judge_labels)
     else:
         tau = float(args.assume_risk)
     try:
@@ -271,6 +306,7 @@ def cmd_plan(args) -> int:
         target_fraction=args.target_fraction,
         simultaneous=args.simultaneous,
         seed=args.seed,
+        judge_labels=judge_labels,
     )
     text = plan_markdown(result)
     if args.out:
@@ -306,6 +342,10 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("report", help="describe a corpus, and its audit if labels are given")
     _add_corpus_args(p)
     p.add_argument("--labels", help="resolved labels file from `assay ingest`")
+    p.add_argument(
+        "--judge-labels",
+        help="judge labels table (trace_id, judge_label); only accepted traces labeled 1 are audited and retained",
+    )
     p.add_argument("--budget", type=float, default=0.05, help="target wrong share in the kept pool (default 0.05)")
     p.add_argument("--delta", type=float, default=0.1, help="1 - confidence (default 0.1, i.e. 90%% confidence)")
     p.add_argument("--rule", choices=["threshold", "ranked"], default="threshold")
@@ -327,6 +367,10 @@ def build_parser() -> argparse.ArgumentParser:
         "--n-seeds",
         type=int,
         help="how many seed items to plant (default: all rows of --seed-items)",
+    )
+    p.add_argument(
+        "--judge-labels",
+        help="judge labels table (trace_id, judge_label); sample only accepted traces labeled 1",
     )
     p.add_argument("--out", required=True, help="directory for sheet.csv, key.csv, and responses/")
     p.add_argument("--for-cert", action="store_true", help="draw a certification sample for a pilot rule")
@@ -355,6 +399,10 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--labels", required=True, help="labels file; the certification audit for twostage")
     p.add_argument("--pilot-labels", help="pilot labels file for --method twostage")
     p.add_argument(
+        "--judge-labels",
+        help="judge labels table (trace_id, judge_label); certificate covers the retained judge-clean pool",
+    )
+    p.add_argument(
         "--method",
         choices=["certified", "twostage", "plugin"],
         default="certified",
@@ -372,12 +420,20 @@ def build_parser() -> argparse.ArgumentParser:
     _add_corpus_args(p)
     p.add_argument("--labels", required=True, help="labels file; the certification audit for twostage")
     p.add_argument("--pilot-labels", help="pilot labels file for a twostage certificate")
+    p.add_argument(
+        "--judge-labels",
+        help="judge labels table (trace_id, judge_label); required when the certificate has a screening block",
+    )
     p.add_argument("--keep", help="keep.csv to check against the certified selection")
     p.set_defaults(handler=cmd_verify)
 
     p = sub.add_parser("plan", help="estimate the audit size needed to certify a rule")
     _add_corpus_args(p)
     p.add_argument("--labels", help="pilot labels used as assumed stratum risks")
+    p.add_argument(
+        "--judge-labels",
+        help="judge labels table (trace_id, judge_label); plan the audit over the judge-clean pool",
+    )
     p.add_argument("--assume-risk", type=float, help="assume one wrong rate for every stratum")
     p.add_argument("--method", choices=["certified", "twostage"], default="certified")
     p.add_argument("--budget", type=float, default=0.05)

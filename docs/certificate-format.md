@@ -23,6 +23,7 @@ that changes them will be listed in `CHANGELOG.md`.
 | `corpus` | object | Digest and counts of the audited corpus. |
 | `parameters` | object | `budget`, `delta`, `rule`, `simultaneous`. |
 | `audit` | object | Digest and count of the labels used in the bound. |
+| `screening` | object (optional) | Judge screening summary. Present only when judge labels were supplied; absent on unscreened certificates. |
 | `strata` | list | One entry per stratum. |
 | `pilot` | object or null | Pilot audit details for `twostage_cp`, otherwise `null`. |
 | `decision` | object | The retained set, the rule that chose it, and the risk numbers. |
@@ -63,6 +64,28 @@ no bound, no confidence level, and no guarantee; `certified` is `null` and
 For `twostage_cp`, `audit` refers to the certification labels. The pilot
 labels are recorded in `pilot.labels_digest`.
 
+### `screening`
+
+Present only when judge labels were supplied, and placed between `audit` and
+`strata`. Unscreened certificates omit the key entirely.
+
+| Field | Meaning |
+|---|---|
+| `labels_digest` | SHA-256 over `trace_id<TAB>code<LF>` lines for every accepted trace, sorted by `trace_id`, where `code` is `1` (judge-clean), `0` (flagged), or `uncertain` (flagged as uncertain). The canonical codes do not depend on row order or label spelling in the input table. |
+| `n_accepted` | Accepted traces in the corpus. |
+| `n_clean` | Accepted traces the judge labeled `1`; this is the audited pool. |
+| `n_flagged` | Accepted traces not labeled `1` (`n_accepted - n_clean`). |
+| `n_uncertain` | Of the flagged traces, how many carried an `UNCERTAIN` label. |
+| `keep_rule` | Always `"judge_label = 1"`. |
+
+The judge labels file is a table with `trace_id` and `judge_label` (or
+`label`) columns. Every accepted trace must appear exactly once with a
+valid label; rows for verifier-rejected traces are allowed and ignored.
+Labels parse like rater labels: `1`/`correct`/`true`/`yes` mark a trace clean,
+`0`/`wrong`/`false`/`no` flag it, and `UNCERTAIN` (or `?`) flags it and
+increments `n_uncertain`. The judge labels are fixed before the audit sample
+is drawn; the certificate's guarantee does not assume the judge is accurate.
+
 ### `strata`
 
 Every stratum of the accepted corpus appears, including strata with no
@@ -72,11 +95,16 @@ labels. Common fields on each entry:
 |---|---|
 | `key` | `{"K": ..., "S": ...}`, plus `"group"` when present. |
 | `stratum` | Display label such as `K=2,S=1`. |
-| `weight` | Accepted traces in the stratum, `W_s`. |
+| `weight` | Accepted traces in the stratum, `W_s`; in a screened certificate, judge-clean accepted traces, `C_s`. |
 | `n_prompts` | Prompts with accepted traces in the stratum. |
 | `n_audited` | Labels that entered the bound; `0` if unaudited. |
 | `n_wrong` | Audited traces labelled wrong. |
 | `wrong_rate` | `n_wrong / n_audited`, or `null` without labels. |
+
+In a screened certificate each stratum entry also carries `n_accepted` (all
+accepted traces in the stratum) and `n_flagged` (`n_accepted - weight`).
+The same two fields appear on the pilot-stratum entries in `pilot.strata` for
+`twostage_cp`.
 
 For `oneshot_cp`, each entry also has `upper_bound` (the exact one-sided
 bound `U_s`, `1.0` when unaudited) and `alpha` (the level spent on that
@@ -89,7 +117,8 @@ counts are in `n_audited` and `n_wrong`. `upper_bound` for a stratum outside
 the pilot rule is present but is not part of the bound; `certificate.md`
 shows it as `n/a`.
 
-`plugin` entries carry only the common fields.
+`plugin` entries carry only the common fields (plus `n_accepted` and
+`n_flagged` when judge-screened).
 
 ### `pilot`
 
@@ -106,8 +135,8 @@ Jeffreys `estimate` for each stratum).
 | `rule` | `{"type": "threshold", "min_s": s0}` or `{"type": "ranked", "order": [...]}` (the stratum order, cleanest first); `null` if no candidate was feasible. |
 | `retained_strata` | Keys of the retained strata. |
 | `retained_names` | Display labels of the retained strata. |
-| `n_retained` | Accepted traces in the retained strata. |
-| `fraction_retained` | Share of accepted traces retained. |
+| `n_retained` | Accepted traces in the retained strata; in a screened certificate, judge-clean traces retained. |
+| `fraction_retained` | Share of accepted traces retained; in a screened certificate the denominator is still all accepted traces in the corpus (`corpus.n_accepted`), not the judge-clean count. |
 | `estimated_risk` | Weighted wrong-rate estimate of the retained pool: Jeffreys-smoothed stratum estimates with unaudited strata counted as wholly wrong. Descriptive only; not used in the bound. |
 | `risk_upper_bound` | The bound `B(G)`, or `null` if no candidate was feasible or the method is `plugin`. |
 | `keep_digest` | SHA-256 over the retained real trace ids, sorted, one per line. `null` when nothing is retained. |
@@ -117,14 +146,24 @@ It is populated even when certification fails, because the proposed set is
 what was tested; `guarantee` is `null` and `keep.csv` is absent in that case.
 `certified` tells the two apart.
 
+In a screened certificate `keep.csv` still has one row per accepted trace:
+judge-clean traces in retained strata have `keep = 1`, and every flagged
+accepted trace is present with `keep = 0`. `keep_digest` covers the sorted
+ids of the `keep = 1` rows. `decision.estimated_risk` is the weighted estimate
+over the retained judge-clean strata.
+
 ### `guarantee`
 
 Present only when `certified` is `true`. It contains `confidence` (`1 -
 delta`), `budget`, `risk_bound`, `scope`, and a plain-language `statement`.
 The scope names what the guarantee conditions on: the corpus and the audit
 labels for `oneshot_cp`, and additionally the pilot audit for
-`twostage_cp`. It is a guarantee about the realized retained pool given the
-corpus and the labels, not about future corpora or model quality.
+`twostage_cp`; for a screened certificate it also names the judge labels and
+the retained judge-clean pool. The statement then records the judge labels
+digest, says the judge labels were fixed before the audit sample was drawn,
+and states that no assumption is made about the judge's accuracy. It is a
+guarantee about the realized retained (judge-clean) pool given the corpus
+and the labels, not about future corpora, flagged traces, or model quality.
 
 When certification fails, `guarantee` is `null`, `decision.risk_upper_bound`
 holds the computed bound that exceeded the budget (if a candidate was
@@ -134,14 +173,22 @@ feasible), `keep_digest` is `null`, and no `keep.csv` is written. A stale
 ## Verifying a certificate
 
 `assay verify certificate.json corpus --labels labels.csv [--pilot-labels
-pilot.csv] [--keep keep.csv]` recomputes the certificate from the corpus and
-the labels and compares:
+pilot.csv] [--judge-labels judge.csv] [--keep keep.csv]` recomputes the
+certificate from the corpus and the labels and compares:
 
+- whether the certificate has a `screening` block matches whether
+  `--judge-labels` was supplied. A screened certificate cannot be verified
+  without the judge labels, and judge labels given for an unscreened
+  certificate are an error rather than being ignored;
+- the judge labels digest against the `screening.labels_digest` before
+  recomputing, so a changed judge labels file is reported as
+  `judge_labels: the judge labels file does not match the digest in the
+  certificate`;
 - the labels digest (and the pilot labels digest for `twostage_cp`) first,
   so a wrong labels file is reported as such;
-- `method`, `certified`, `corpus`, `parameters`, `audit`, `strata`, `pilot`,
-  `decision`, and `guarantee`, field by field, with numbers compared to
-  `1e-9`;
+- `method`, `certified`, `corpus`, `parameters`, `audit`, `screening` (for
+  screened certificates), `strata`, `pilot`, `decision`, and `guarantee`,
+  field by field, with numbers compared to `1e-9`;
 - the absence of unexpected fields outside those blocks and `created_at`,
   `warnings`, and `assay_version`;
 - `keep.csv`, row by row, when one is supplied: its trace ids must be
@@ -151,10 +198,13 @@ the labels and compares:
 `created_at`, `warnings`, and `assay_version` are not required to match. If
 `assay_version` differs from the installed version, verification notes it
 and continues; a mismatch in any checked field is a problem. For `plugin`,
-verification notes that no guarantee is claimed. It exits non-zero when any
-check fails.
+verification notes that no guarantee is claimed. For a valid screened
+certificate, verification adds a note that the guarantee covers the retained
+judge-clean pool. It exits non-zero when any check fails.
 
 Verification shows that the certificate is internally consistent with the
-given corpus and labels. It cannot check that the labels are right or that
-the sample was drawn as the design says; those assumptions are stated in
-`docs/methods.md`.
+given corpus, labels, and (for a screened certificate) judge labels. It
+cannot check that the labels are right, that the sample was drawn as the
+design says, or that the judge labels were fixed before the sample was
+drawn; the digest binds which judge labels were used, not when they were
+produced. Those assumptions are stated in `docs/methods.md`.

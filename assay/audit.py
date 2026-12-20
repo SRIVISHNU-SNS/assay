@@ -11,6 +11,11 @@ traces without replacement. That is the design the bounds in `assay.certify`
 are exact for: for a finite pool of W traces containing D wrong ones, the
 number of wrong traces in a simple random sample of size n is hypergeometric,
 and `assay.stats.hypergeom_upper` inverts that law directly.
+
+When judge labels are supplied, the pool for each stratum is the accepted
+traces the judge labeled 1. The judge only defines that finite pool: the sample
+is still a simple random sample without replacement from the judge-clean
+traces, and no assumption is made about how accurate the judge is.
 """
 
 from __future__ import annotations
@@ -25,6 +30,7 @@ import pandas as pd
 
 from assay.corpus import Corpus, StratumKey, stratum_dict, stratum_label
 from assay.format import pct, table
+from assay.judge import JudgeScreen, screen_corpus, screening_block
 from assay.stats import cohen_kappa, cp_lower, cp_upper
 
 
@@ -213,6 +219,7 @@ def design_audit(
     extra_meta: dict | None = None,
     seed_items: pd.DataFrame | None = None,
     n_seeds: int | None = None,
+    judge_labels: pd.DataFrame | JudgeScreen | None = None,
 ) -> Design:
     """Draw a blinded stratified audit sample from the accepted traces.
 
@@ -237,11 +244,20 @@ def design_audit(
     not part of the resolved audit labels; `ingest_labels` scores raters
     against them as a check. The audit sample itself is drawn exactly as it
     would be without seeds.
+
+    `judge_labels` is an optional table with `trace_id` and `judge_label`
+    columns, or a `JudgeScreen` already computed for this corpus. When given,
+    only accepted traces labeled 1 by the judge are in the sampling pool;
+    allocation weights are the per-stratum judge-clean counts. The judge
+    screen is recorded in `design.json` and does not change the sheet or key
+    columns.
     """
     if n <= 0:
         raise AuditError("number of labels must be positive")
     if response_tail_chars < 0:
         raise AuditError("response_tail_chars must be nonnegative")
+
+    screen = screen_corpus(corpus, judge_labels) if judge_labels is not None else None
 
     seed_pool = None
     n_plant = 0
@@ -264,7 +280,9 @@ def design_audit(
                 )
 
     keys = corpus.keys
-    weights = corpus.weights
+    weights = (
+        screen.clean_counts.astype(float) if screen is not None else corpus.weights
+    )
     if target_keys is None:
         target = np.ones(len(keys), dtype=bool)
     else:
@@ -275,12 +293,13 @@ def design_audit(
     excluded = set(exclude_trace_ids or ())
 
     accepted = corpus.accepted
+    if screen is not None:
+        accepted = accepted[accepted["trace_id"].astype(str).isin(screen.clean_ids)]
+    accepted = accepted[~accepted["trace_id"].astype(str).isin(excluded)]
     if corpus.has_group:
         accepted_keys = list(zip(accepted["group"], accepted["K"].astype(int), accepted["S"].astype(int)))
     else:
         accepted_keys = [(None, int(k), int(s)) for k, s in zip(accepted["K"], accepted["S"])]
-    accepted = accepted.assign(_key=accepted_keys)
-    accepted = accepted[~accepted["trace_id"].astype(str).isin(excluded)]
 
     rng = np.random.default_rng(seed)
     sampled_frames: list[pd.DataFrame] = []
@@ -289,7 +308,8 @@ def design_audit(
     caps = np.zeros(len(target_idx), dtype=int)
     available: list[pd.DataFrame] = []
     for j, i in enumerate(target_idx):
-        pool = accepted[accepted["_key"] == keys[i]]
+        rows = [r for r, key in enumerate(accepted_keys) if key == keys[i]]
+        pool = accepted.iloc[rows]
         available.append(pool)
         caps[j] = len(pool)
     alloc = allocate_capped(n, sub_weights, caps, allocation)
@@ -323,6 +343,8 @@ def design_audit(
             "blinded": True,
             "strata": [],
         }
+        if screen is not None:
+            meta["screening"] = screening_block(screen)
         meta.update(extra_meta or {})
         alloc_map = {stratum_label(keys[i]): 0 for i in target_idx}
         return Design(pd.DataFrame(columns=sheet_cols), pd.DataFrame(columns=key_cols), {}, meta, alloc_map)
@@ -420,16 +442,18 @@ def design_audit(
 
     strata_meta = []
     for j, i in enumerate(target_idx):
-        strata_meta.append(
-            {
-                "stratum": stratum_label(keys[i]),
-                "key": stratum_dict(keys[i]),
-                "weight": int(round(weights[i])),
-                "prompts_in_stratum": int(corpus.strata.iloc[i]["n_prompts"]),
-                "available_traces": int(caps[j]),
-                "allocated": int(alloc[j]),
-            }
-        )
+        row = {
+            "stratum": stratum_label(keys[i]),
+            "key": stratum_dict(keys[i]),
+            "weight": int(round(weights[i])),
+            "prompts_in_stratum": int(corpus.strata.iloc[i]["n_prompts"]),
+            "available_traces": int(caps[j]),
+            "allocated": int(alloc[j]),
+        }
+        if screen is not None:
+            row["n_accepted"] = int(screen.accepted_counts[i])
+            row["n_flagged"] = int(screen.flagged_counts[i])
+        strata_meta.append(row)
     meta = {
         "stage": stage,
         "created_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
@@ -452,6 +476,8 @@ def design_audit(
             "n_correct": int(sum(planted)),
             "n_wrong": int(n_plant - sum(planted)),
         }
+    if screen is not None:
+        meta["screening"] = screening_block(screen)
     meta.update(extra_meta or {})
     alloc_map = {stratum_label(keys[i]): int(alloc[j]) for j, i in enumerate(target_idx)}
     return Design(sheet=sheet, key=key, responses=responses, meta=meta, allocation_per_stratum=alloc_map)

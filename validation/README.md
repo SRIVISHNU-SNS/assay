@@ -24,3 +24,20 @@ from `docs/methods.md`, and writes:
 
 The committed `results/` come from the default 3,000 replicate run. See
 `results/RESULTS.md` for the numbers and what they do and do not show.
+
+`judge.py` is a Monte Carlo check of judge screening on a fixed synthetic
+population. Three judges of known behavior (useful, uninformative, and
+adversarial) label every accepted trace once from a fixed seed, before any
+audit sample is drawn; the script then repeats the certified one-shot audit on
+each judge's clean pool and compares the certificate's bound and the budget
+with the true wrong rate of the clean pool it retained, alongside an
+unscreened audit with the same label budget.
+
+```
+python validation/judge.py                    # 1,000 replicates, about 5 minutes
+python validation/judge.py --reps 50          # quicker run
+```
+
+It writes `results/judge_results.json` and `results/JUDGE_RESULTS.md`. The
+committed judge results come from the default 1,000-replicate run; see
+`results/JUDGE_RESULTS.md` for the numbers and limitations.

@@ -3,9 +3,10 @@
 This document states what Assay's certified rules assume, what they
 guarantee, and how the guarantee is proved. The implementation in
 `assay/stats.py`, `assay/certify.py`, and `assay/certificate.py` follows the
-definitions here. The test suite checks the small cases, and
+definitions here. The test suite checks the small cases,
 `validation/coverage.py` runs the full procedure on a simulated finite
-population with known gold labels.
+population with known gold labels, and `validation/judge.py` runs the
+screened procedure under fixed imperfect judges.
 
 ## Setting
 
@@ -234,6 +235,102 @@ condition applies to the proposed pool `G*` and not to some other set: the
 guarantee is derived conditional on `G*`, and `G*` was chosen before the
 certification labels were drawn.
 
+## Judge screening
+
+A human audit can be preceded by a cheap automatic judge: a model call, a
+string comparison, a heuristic, or anything else that labels each accepted
+trace `1` (looks correct), `0` (looks wrong), or `UNCERTAIN`. Assay uses those
+labels only to define the pool the human audit samples from. It never treats
+the judge's label as a gold label.
+
+Fix the judge labels before any audit sample is drawn. For stratum `s` let
+
+- `P_s` be the accepted traces the judge labeled `1` (the judge-clean pool),
+- `C_s = |P_s|` be the judge-clean count,
+- `D_s^clean` be the number of wrong traces in `P_s`,
+- `tau_s^clean = D_s^clean / C_s` be the clean-pool wrong rate (`0` if `C_s = 0`).
+
+Every other accepted trace is flagged (including `UNCERTAIN`) and is outside
+both the sampling pool and the retained pool. The audit draws its usual
+SRSWOR of `n_s` traces from `P_s`, skipping strata with `C_s = 0`, and the
+bound for a stratum with labels is
+
+```
+U_s = hypergeom_upper(x_s, n_s, C_s, alpha_s).
+```
+
+Candidate retained sets are subsets of the strata with `C_s > 0`; a
+candidate `G` keeps the clean traces of its strata and has bound
+
+```
+B(G) = sum_{s in G} C_s U_s / sum_{s in G} C_s.
+```
+
+The threshold and ranked rules, the one-shot selection, and the simultaneous
+calibration are otherwise unchanged, with `C_s` replacing `W_s` as the
+stratum weight. In the two-stage design, `C_s` replaces `W_s` everywhere:
+both the pilot and the certification samples are drawn from `P_s`, the
+certification sample excludes the pilot traces, and for `s in G*`
+
+```
+H_s = hypergeom_upper(x_c,s, n_c,s, C_s - n_p,s, delta / k)
+U_s = (x_p,s + (C_s - n_p,s) H_s) / C_s.
+```
+
+The `plugin` method can also be run on screened labels; it still has no
+guarantee.
+
+**Why the guarantee survives an inaccurate judge.** Condition on the judge
+labels. Whatever process produced them, they were fixed before the audit
+sample was drawn, so each `P_s` is a fixed finite population and each
+`tau_s^clean` is a fixed number, exactly as `(W_s, D_s)` was before. The
+human sample from `P_s` is a simple random sample without replacement drawn
+independently of the verifier's verdict and the judge's label. The coverage
+proof for `hypergeom_upper` and the one-shot and two-stage proofs therefore
+apply verbatim with `W_s` replaced by `C_s` and `tau_s` by `tau_s^clean`. The
+probability statement is over the audit sample (and the randomized rule where
+one is used), conditional on the corpus, the judge labels, and the design.
+No sensitivity, specificity, calibration, or independence property of the
+judge is assumed.
+
+What the judge changes is the population being certified and how much of the
+corpus can be kept:
+
+- A judge that catches wrong traces lowers `tau_s^clean`, so the same label
+  budget can certify a larger retained share of the corpus.
+- A judge that wrongly flags correct traces lowers `C_s`. The certificate is
+  still valid for the smaller clean pool, but less data can be retained and
+  bounds can widen because the denominator shrank.
+- A judge that misses errors leaves them in `P_s` for the human audit to
+  find. A judge that flags correct traces more readily than wrong ones can
+  leave a clean pool whose wrong rate is *higher* than the accepted corpus.
+  The guarantee still covers that clean pool honestly; certification simply
+  becomes harder.
+- If the judge flags every accepted trace, there is no pool to audit or
+  retain, and the outputs say so. If it flags an entire stratum, that
+  stratum's clean weight is zero: it is not sampled, not a candidate, and
+  contributes no weight or division by zero.
+
+Two boundaries matter for reading a screened certificate. First, the
+certificate is about the **retained judge-clean pool**; it says nothing about
+the wrong rate of flagged traces, which are dropped. Second, kept shares
+still use all accepted traces in the corpus as the denominator, so
+`fraction_retained` remains a share of the corpus. In `keep.csv`, flagged
+accepted traces stay in the file with `keep = 0`. The judge labels file is
+bound to the design and certificate by a SHA-256 digest, and a screened
+certificate cannot be verified without the same judge labels.
+
+**What voids a screened guarantee.** The judge labels must be fixed before
+the audit sample is drawn. Running a judge on the corpus, taking a human
+audit, and then changing the judge or its threshold based on that audit and
+reusing the same audit labels breaks the fixed-pool premise, because `P_s`
+then depends on the sample. Collect the judge labels once, keep the file,
+and let the design and certificate carry its digest. Every accepted trace
+must receive exactly one valid judge label; missing, duplicate, blank, or
+unknown labels are errors, not items to drop silently. Judge-flagged traces
+must not be labeled by the human audit and passed off as part of the clean
+sample. Judge labels for verifier-rejected traces are allowed and ignored.
+
 ## Plugin selection
 
 `assay certify --method plugin` (and `run_oneshot(..., method="plugin")`)
@@ -283,6 +380,12 @@ the labels being right. In particular:
 - **Training weighting must match the audit unit.** The certificate covers
   each accepted trace once. Prompt-balanced, token-weighted, or
   difficulty-weighted training changes the estimand.
+- **A screened audit needs a judge fixed before sampling.** Judge labels
+  must be complete and fixed before the audit sample is drawn; changing the
+  judge or its threshold after seeing labels and reusing the same audit
+  breaks the guarantee. The certificate covers only the retained judge-clean
+  traces, and its validity does not depend on the judge's accuracy. See
+  "Judge screening" above.
 
 The guarantee is about the realized retained pool given the corpus and the
 labels (`scope` in the guarantee block). It does not say anything about model
@@ -380,6 +483,23 @@ and compares each certificate's bound with the true wrong rate of the pool it
 retained. It also runs the plugin rule on the same labels as a comparator and
 prints the binomial counterexample above. The saved output and its
 limitations are in `validation/results/RESULTS.md`.
+
+`validation/judge.py` checks judge screening. It builds a fixed four-stratum
+population (700 prompts, 1,400 accepted traces, true wrong rate 8.93%), fixes
+three judges once from a seed before any audit is drawn (useful,
+uninformative, and adversarial), and runs the one-shot certified audit on
+each judge's clean pool for 1,000 replicates. The adversarial judge leaves a
+clean pool that is dirtier than the accepted pool (true wrong rate 18.39%).
+Across all five certified procedures (no judge, the useful judge at 400 and
+at 200 labels, the uninformative judge, and the adversarial judge) the largest
+95% upper confidence limit on the bound-violation rate is 3.36% and on the
+budget-violation rate is 0.30%, against `delta = 10%`. The adversarial judge
+produced 24 bound violations in 1,000 replicates and certified 37.0% of the
+time; the useful judge raised the mean kept share at 400 labels from 26.6%
+without screening to 79.2% at a mean true wrong rate of 2.42% and a mean
+bound of 6.17% (budget 7%). The simulation illustrates the argument above in
+one setting; it is not part of the proof. Saved output and limitations are in
+`validation/results/JUDGE_RESULTS.md`.
 
 ## References
 

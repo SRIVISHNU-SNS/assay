@@ -9,11 +9,13 @@ source of guarantees. The guarantee comes from an actual audit.
 from __future__ import annotations
 
 import numpy as np
+import pandas as pd
 
 from assay.audit import allocate_capped
 from assay.certify import AuditCounts, audit_counts, candidate_masks
 from assay.corpus import Corpus, stratum_label
 from assay.format import pct, table
+from assay.judge import JudgeScreen, screen_corpus, screening_block
 from assay.stats import hypergeom_upper, jeffreys_rate
 
 
@@ -34,6 +36,8 @@ def _pilot_choice_vector(
         candidates = [(mask, float(weights[mask].sum())) for _, _, mask in candidate_masks(counts, est[0], "threshold")]
         best_weight = np.full(R, -1.0)
         for mask, weight in candidates:
+            if weight <= 0:
+                continue
             wsum = float(weights[mask].sum())
             risk = (est[:, mask] * weights[mask][None, :]).sum(axis=1) / wsum
             feasible = risk <= budget + 1e-12
@@ -41,8 +45,11 @@ def _pilot_choice_vector(
             out[take] = mask[None, :]
             best_weight[take] = weight
     else:
+        positive = np.flatnonzero(weights > 0)
         for r in range(R):
-            order = np.argsort(est[r], kind="stable")
+            if len(positive) == 0:
+                break
+            order = positive[np.argsort(est[r, positive], kind="stable")]
             cw = np.cumsum(weights[order])
             cb = np.cumsum(weights[order] * est[r][order])
             ok = np.flatnonzero(cb / cw <= budget + 1e-12)
@@ -67,6 +74,7 @@ def plan_audit(
     target_fraction: float = 0.5,
     simultaneous: str = "bonferroni",
     seed: int = 0,
+    judge_labels: pd.DataFrame | JudgeScreen | None = None,
 ) -> dict:
     """Simulate certified audits of several sizes under assumed stratum risks.
 
@@ -81,6 +89,10 @@ def plan_audit(
     method: "certified" for the one-shot rule, "twostage" for a pilot that
         picks the rule plus a fresh certification audit.
     sizes: total label counts to evaluate.
+    judge_labels: optional judge labels table or `JudgeScreen`. The simulated
+        pool is the judge-clean accepted traces, W is the judge-clean count per
+        stratum, and kept shares use all accepted traces in the corpus as the
+        denominator.
     """
     if method not in ("certified", "twostage"):
         raise ValueError("method must be 'certified' or 'twostage'")
@@ -97,16 +109,21 @@ def plan_audit(
     if simultaneous not in ("bonferroni", "sidak"):
         raise ValueError("simultaneous must be 'bonferroni' or 'sidak'")
 
+    screen = screen_corpus(corpus, judge_labels) if judge_labels is not None else None
     keys = corpus.keys
     M = len(keys)
-    W_int = np.rint(corpus.weights.astype(float)).astype(np.int64)
+    if screen is None:
+        W_int = np.rint(corpus.weights.astype(float)).astype(np.int64)
+        total_weight = float(W_int.sum())
+    else:
+        W_int = screen.clean_counts.astype(np.int64)
+        total_weight = float(screen.accepted_counts.sum())
     W = W_int.astype(float)
     tau_arr = np.broadcast_to(np.asarray(tau, dtype=float), (M,)).astype(float)
     if np.any(tau_arr < 0) or np.any(tau_arr > 1):
         raise ValueError("assumed risks must lie in [0, 1]")
     D = np.clip(np.rint(tau_arr * W), 0, W).astype(np.int64)
-    tau_eff = D / W
-    total_weight = float(W.sum())
+    tau_eff = np.divide(D, W, out=np.zeros(M, dtype=float), where=W > 0)
     S_values = np.array([int(k[2]) for k in keys])
 
     rows = []
@@ -115,8 +132,9 @@ def plan_audit(
         if m <= 0:
             raise ValueError("audit sizes must be positive")
         if m > int(W_int.sum()):
+            pool_name = "accepted" if screen is None else "judge-clean accepted"
             raise ValueError(
-                f"audit size {m} exceeds the {int(W_int.sum())} accepted traces in the corpus"
+                f"audit size {m} exceeds the {int(W_int.sum())} {pool_name} traces in the corpus"
             )
         if method == "certified":
             pilot_labels = 0
@@ -142,10 +160,12 @@ def plan_audit(
             kept_risk = np.zeros(replicates)
             if rule == "threshold":
                 candidates = sorted(set(S_values.tolist()))
-                masks = [(S_values >= s0, float(W[S_values >= s0].sum())) for s0 in candidates]
-            else:
                 masks = []
-            if masks:
+                for s0 in candidates:
+                    mask = (S_values >= s0) & (W > 0)
+                    weight = float(W[mask].sum())
+                    if weight > 0:
+                        masks.append((mask, weight))
                 best_idx = np.full(replicates, -1)
                 best_weight = np.full(replicates, -1.0)
                 for j, (mask, weight) in enumerate(masks):
@@ -159,8 +179,11 @@ def plan_audit(
                         kept_weights[sel] = weight
                         kept_risk[sel] = float((W[mask] * tau_eff[mask]).sum() / weight)
             else:
+                positive = np.flatnonzero(W > 0)
                 for r in range(replicates):
-                    order = np.argsort(U[r], kind="stable")
+                    if len(positive) == 0:
+                        break
+                    order = positive[np.argsort(U[r, positive], kind="stable")]
                     cw = np.cumsum(W[order])
                     cb = np.cumsum(W[order] * U[r][order])
                     ok = np.flatnonzero(cb / cw <= budget + 1e-12)
@@ -227,7 +250,7 @@ def plan_audit(
                 "p_violation": float((certified & (kept_risk > budget + 1e-12)).mean()),
             }
         )
-    return {
+    result = {
         "method": method,
         "budget": float(budget),
         "delta": float(delta),
@@ -237,22 +260,33 @@ def plan_audit(
         "replicates": int(replicates),
         "target_fraction": float(target_fraction),
         "seed": int(seed),
-        "strata": [
-            {
-                "stratum": stratum_label(k),
-                "weight": float(w),
-                "assumed_risk": float(t),
-                "assumed_wrong": int(d),
-            }
-            for k, w, t, d in zip(keys, W, tau_eff, D)
-        ],
+        "strata": [],
         "rows": rows,
     }
+    for i, (k, w, t, d) in enumerate(zip(keys, W, tau_eff, D)):
+        row = {
+            "stratum": stratum_label(k),
+            "weight": float(w),
+            "assumed_risk": float(t),
+            "assumed_wrong": int(d),
+        }
+        if screen is not None:
+            row["n_accepted"] = int(screen.accepted_counts[i])
+            row["n_flagged"] = int(screen.flagged_counts[i])
+        result["strata"].append(row)
+    if screen is not None:
+        result["screening"] = screening_block(screen)
+    return result
 
 
-def pilot_assumed_risks(corpus: Corpus, pilot_labels) -> np.ndarray:
+def pilot_assumed_risks(
+    corpus: Corpus,
+    pilot_labels,
+    judge_labels: pd.DataFrame | JudgeScreen | None = None,
+) -> np.ndarray:
     """Jeffreys estimates from a pilot audit, with 0.5 for unaudited strata."""
-    counts = audit_counts(corpus, pilot_labels)
+    screen = screen_corpus(corpus, judge_labels) if judge_labels is not None else None
+    counts = audit_counts(corpus, pilot_labels, screen=screen)
     out = np.full(counts.m, 0.5, dtype=float)
     has = counts.n > 0
     out[has] = jeffreys_rate(counts.x[has], counts.n[has])
@@ -297,14 +331,36 @@ def plan_markdown(result: dict) -> str:
     ]
     lines.append(table(headers, rows))
     lines.append("")
+    screening = result.get("screening")
+    if screening is not None:
+        lines.append(
+            f"Judge screening: {screening['n_clean']:,} of {screening['n_accepted']:,} accepted "
+            f"traces were labeled 1 (clean); {screening['n_flagged']:,} were flagged. Weights "
+            "below are judge-clean counts, and kept shares use all accepted traces as the "
+            "denominator. No assumption is made about the judge's accuracy."
+        )
+        lines.append("")
     lines.append("## Assumed stratum risks")
     lines.append("")
-    lines.append(
-        table(
-            ["Stratum", "Weight", "Assumed wrong rate"],
-            [[s["stratum"], f"{s['weight']:,.0f}", pct(s["assumed_risk"], 2)] for s in result["strata"]],
-        )
-    )
+    if screening is not None:
+        headers = ["Stratum", "Accepted", "Flagged", "Clean weight", "Assumed wrong rate"]
+        strata_rows = [
+            [
+                s["stratum"],
+                f"{s.get('n_accepted', 0):,}",
+                f"{s.get('n_flagged', 0):,}",
+                f"{s['weight']:,.0f}",
+                pct(s["assumed_risk"], 2),
+            ]
+            for s in result["strata"]
+        ]
+    else:
+        headers = ["Stratum", "Weight", "Assumed wrong rate"]
+        strata_rows = [
+            [s["stratum"], f"{s['weight']:,.0f}", pct(s["assumed_risk"], 2)]
+            for s in result["strata"]
+        ]
+    lines.append(table(headers, strata_rows))
     lines.append("")
     lines.append(
         "P(violation) is the share of simulated audits where a certified non-empty set had a true "

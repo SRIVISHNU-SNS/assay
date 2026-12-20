@@ -36,6 +36,7 @@ from assay.corpus import (
     stratum_dict,
     stratum_label,
 )
+from assay.judge import JudgeScreen, screen_corpus, screening_block
 from assay.plan import plan_audit, plan_markdown
 from assay.report import build_report
 from assay.stats import (
@@ -55,6 +56,7 @@ __all__ = [
     "CorpusError",
     "Design",
     "IngestResult",
+    "JudgeScreen",
     "RunResult",
     "Verification",
     "allocate",
@@ -82,6 +84,8 @@ __all__ = [
     "plugin_scores",
     "run_oneshot",
     "run_twostage",
+    "screen_corpus",
+    "screening_block",
     "simultaneous_bounds",
     "stratum_dict",
     "stratum_label",

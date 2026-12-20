@@ -42,6 +42,7 @@ from assay.certify import (
 )
 from assay.corpus import Corpus, StratumKey, stratum_dict, stratum_label
 from assay.format import pct, table
+from assay.judge import JudgeScreen, screen_corpus, screening_block
 from assay.stats import hypergeom_upper, jeffreys_rate, weighted_mean
 
 CERT_SCHEMA = "assay.certificate/v1"
@@ -62,7 +63,9 @@ def _corpus_block(corpus: Corpus) -> dict:
     }
 
 
-def _strata_block(counts: AuditCounts, upper=None, alpha=None, extra=None) -> list[dict]:
+def _strata_block(
+    counts: AuditCounts, upper=None, alpha=None, extra=None, screen: JudgeScreen | None = None
+) -> list[dict]:
     rows = []
     for i, key in enumerate(counts.keys):
         n_i = int(counts.n[i])
@@ -76,6 +79,9 @@ def _strata_block(counts: AuditCounts, upper=None, alpha=None, extra=None) -> li
             "n_wrong": x_i,
             "wrong_rate": (x_i / n_i) if n_i > 0 else None,
         }
+        if screen is not None:
+            row["n_accepted"] = int(screen.accepted_counts[i])
+            row["n_flagged"] = int(screen.flagged_counts[i])
         if upper is not None:
             row["upper_bound"] = float(upper[i])
         if alpha is not None:
@@ -86,18 +92,31 @@ def _strata_block(counts: AuditCounts, upper=None, alpha=None, extra=None) -> li
     return rows
 
 
-def keep_frame(corpus: Corpus, retained_keys: list[StratumKey]) -> pd.DataFrame:
-    """One row per accepted trace with keep = 1 for retained strata."""
+def keep_frame(
+    corpus: Corpus, retained_keys: list[StratumKey], screen: JudgeScreen | None = None
+) -> pd.DataFrame:
+    """One row per accepted trace with keep = 1 for retained strata.
+
+    With a judge screen, keep is 1 only for judge-clean traces in retained
+    strata. Judge-flagged accepted traces stay in the frame with keep = 0.
+    """
     keys = set(retained_keys)
     acc = corpus.accepted
     if corpus.has_group:
         trace_keys = list(zip(acc["group"], acc["K"].astype(int), acc["S"].astype(int)))
     else:
         trace_keys = [(None, int(k), int(s)) for k, s in zip(acc["K"], acc["S"])]
+    if screen is None:
+        keep = [1 if key in keys else 0 for key in trace_keys]
+    else:
+        keep = [
+            1 if (key in keys and tid in screen.clean_ids) else 0
+            for key, tid in zip(trace_keys, acc["trace_id"].astype(str))
+        ]
     out = pd.DataFrame(
         {
             "trace_id": acc["trace_id"].astype(str).to_numpy(),
-            "keep": [1 if key in keys else 0 for key in trace_keys],
+            "keep": keep,
         }
     )
     return out.sort_values("trace_id").reset_index(drop=True)
@@ -111,8 +130,10 @@ def keep_digest(kept_ids) -> str:
     return "sha256:" + h.hexdigest()
 
 
-def _keep_and_digest(corpus: Corpus, retained_keys: list[StratumKey]) -> tuple[pd.DataFrame, str]:
-    keep = keep_frame(corpus, retained_keys)
+def _keep_and_digest(
+    corpus: Corpus, retained_keys: list[StratumKey], screen: JudgeScreen | None = None
+) -> tuple[pd.DataFrame, str]:
+    keep = keep_frame(corpus, retained_keys, screen=screen)
     kept = keep.loc[keep["keep"] == 1, "trace_id"]
     return keep, keep_digest(kept)
 
@@ -136,14 +157,18 @@ def _decision_block(counts, choice, est_scores, bound, *, keep_digest_value) -> 
     mask = choice["mask"]
     retained = [counts.keys[i] for i in np.flatnonzero(mask)]
     weight = float(counts.weights[mask].sum())
-    total = float(counts.weights.sum())
+    total = (
+        counts.total_weight
+        if counts.total_weight is not None
+        else float(counts.weights.sum())
+    )
     estimated = weighted_mean(est_scores[mask], counts.weights[mask])
     return {
         "rule": choice["rule"],
         "retained_strata": [stratum_dict(k) for k in retained],
         "retained_names": [stratum_label(k) for k in retained],
         "n_retained": int(round(weight)),
-        "fraction_retained": weight / total,
+        "fraction_retained": (weight / total) if total > 0 else 0.0,
         "estimated_risk": float(estimated),
         "risk_upper_bound": None if bound is None else float(bound),
         "keep_digest": keep_digest_value,
@@ -170,6 +195,7 @@ def run_oneshot(
     rule: str = "threshold",
     simultaneous: str = "bonferroni",
     method: str = "certified",
+    judge_labels: pd.DataFrame | JudgeScreen | None = None,
 ) -> RunResult:
     """One audit, then either a certified rule or a plugin rule.
 
@@ -179,6 +205,10 @@ def run_oneshot(
         upper bound fits the budget.
     plugin: the same rule selection on Jeffreys point estimates, with no
         guarantee.
+    judge_labels: optional judge labels table or `JudgeScreen`. Only
+        judge-clean accepted traces enter the pool, stratum weights become the
+        judge-clean counts, and the guarantee covers the retained judge-clean
+        pool.
     """
     if method not in ("certified", "plugin"):
         raise ValueError("method must be 'certified' or 'plugin'")
@@ -186,15 +216,16 @@ def run_oneshot(
         raise ValueError(f"rule must be one of {RULES}")
     _check_budget_delta(budget, delta)
 
-    counts = audit_counts(corpus, labels)
+    screen = screen_corpus(corpus, judge_labels) if judge_labels is not None else None
+    counts = audit_counts(corpus, labels, screen=screen)
     estimates = plugin_scores(counts)
     warnings: list[str] = []
 
     if method == "certified":
         upper, alpha = simultaneous_bounds(counts, delta, simultaneous)
         choice = choose_rule(counts, upper, budget, rule)
-        strata = _strata_block(counts, upper=upper, alpha=alpha)
-        warnings.extend(_warnings_for_audit(counts, choice, method="certified"))
+        strata = _strata_block(counts, upper=upper, alpha=alpha, screen=screen)
+        warnings.extend(_warnings_for_audit(counts, choice, method="certified", screen=screen))
         guarantee = None
         if choice["chosen"] is None:
             bound = None
@@ -204,21 +235,42 @@ def run_oneshot(
             bound = float(choice["risk_score"])
             certified = bool(bound <= budget + 1e-12)
             kept_keys = [counts.keys[i] for i in np.flatnonzero(choice["mask"])]
-            keep, keep_hash = _keep_and_digest(corpus, kept_keys)
+            keep, keep_hash = _keep_and_digest(corpus, kept_keys, screen=screen)
             if certified:
-                guarantee = {
-                    "confidence": 1.0 - delta,
-                    "budget": budget,
-                    "risk_bound": bound,
-                    "scope": "realized retained pool, given this corpus and the audit labels",
-                    "statement": (
+                if screen is None:
+                    scope = "realized retained pool, given this corpus and the audit labels"
+                    statement = (
                         f"With probability at least {1.0 - delta:.2f}, at most {pct(bound, 2)} of the "
                         f"retained traces are wrong (the budget was {pct(budget, 2)}). The guarantee "
                         "covers the pool actually kept from this corpus. It rests on two assumptions: "
                         "the audit labels are correct gold labels, and they were collected on a "
                         "probability sample of each stratum (as `assay design` draws) independently of "
                         "the verifier's verdict."
-                    ),
+                    )
+                else:
+                    scope = (
+                        "realized retained judge-clean pool, given this corpus, the judge labels, "
+                        "and the audit labels"
+                    )
+                    statement = (
+                        f"With probability at least {1.0 - delta:.2f}, at most {pct(bound, 2)} of the "
+                        f"retained judge-clean traces are wrong (the budget was {pct(budget, 2)}). "
+                        f"The judge labels (digest {screen.digest}) were fixed before the audit "
+                        "sample was drawn, and only accepted traces the judge labeled 1 entered the "
+                        "sampled pool. The guarantee covers the pool actually kept from this corpus. "
+                        "It rests on two assumptions: the audit labels are correct gold labels, and "
+                        "they were collected on a probability sample of the judge-clean traces in "
+                        "each stratum (as `assay design` draws) independently of the verifier's "
+                        "verdict and the judge's label. No assumption is made about the judge's "
+                        "accuracy: missed errors remain for the audit to find, and correctly flagged "
+                        "traces are only left out of the retained pool."
+                    )
+                guarantee = {
+                    "confidence": 1.0 - delta,
+                    "budget": budget,
+                    "risk_bound": bound,
+                    "scope": scope,
+                    "statement": statement,
                 }
         decision = _decision_block(counts, choice, estimates, bound, keep_digest_value=keep_hash)
         cert_method = "oneshot_cp"
@@ -231,13 +283,13 @@ def run_oneshot(
         pilot_block = None
     else:
         choice = choose_rule(counts, estimates, budget, rule)
-        strata = _strata_block(counts)
-        warnings.extend(_warnings_for_audit(counts, choice, method="plugin"))
+        strata = _strata_block(counts, screen=screen)
+        warnings.extend(_warnings_for_audit(counts, choice, method="plugin", screen=screen))
         if choice["chosen"] is None:
             keep, keep_hash = None, None
         else:
             kept_keys = [counts.keys[i] for i in np.flatnonzero(choice["mask"])]
-            keep, keep_hash = _keep_and_digest(corpus, kept_keys)
+            keep, keep_hash = _keep_and_digest(corpus, kept_keys, screen=screen)
         decision = _decision_block(counts, choice, estimates, None, keep_digest_value=keep_hash)
         certified = None
         guarantee = None
@@ -254,24 +306,47 @@ def run_oneshot(
         "corpus": _corpus_block(corpus),
         "parameters": parameters,
         "audit": _labels_block(labels),
-        "strata": strata,
-        "pilot": pilot_block,
-        "decision": decision,
-        "guarantee": guarantee,
-        "warnings": warnings,
     }
+    if screen is not None:
+        cert["screening"] = screening_block(screen)
+    cert.update(
+        {
+            "strata": strata,
+            "pilot": pilot_block,
+            "decision": decision,
+            "guarantee": guarantee,
+            "warnings": warnings,
+        }
+    )
     return RunResult(certificate=cert, keep=keep, counts=counts, choice=choice)
 
 
-def _warnings_for_audit(counts: AuditCounts, choice: dict, method: str) -> list[str]:
+def _warnings_for_audit(
+    counts: AuditCounts, choice: dict, method: str, screen: JudgeScreen | None = None
+) -> list[str]:
     warnings = []
-    unlabelled = int((counts.n == 0).sum())
+    eligible = counts.weights > 0
+    if screen is not None and not eligible.any():
+        warnings.append(
+            "The judge flagged every accepted trace, so there is no judge-clean pool to audit or retain."
+        )
+        if method == "plugin":
+            warnings.append(
+                "Plugin selection uses point estimates only. The probability that the true risk of the "
+                "retained pool exceeds the budget is not controlled."
+            )
+        return warnings
+    unlabelled = int(((counts.n == 0) & eligible).sum())
     if unlabelled:
         warnings.append(
-            f"{unlabelled} of {counts.m} strata received no audit labels. Their upper bound is 1.0, "
+            f"{unlabelled} of {int(eligible.sum())} strata received no audit labels. Their upper bound is 1.0, "
             "so they are not retained unless their share of the corpus is below the budget."
         )
-    thin = [stratum_label(counts.keys[i]) for i in range(counts.m) if 0 < counts.n[i] < 10]
+    thin = [
+        stratum_label(counts.keys[i])
+        for i in range(counts.m)
+        if eligible[i] and 0 < counts.n[i] < 10
+    ]
     if thin:
         warnings.append("Fewer than 10 labels in: " + ", ".join(thin) + ". Bounds there will be wide.")
     if choice["retained_weight"] == 0:
@@ -294,6 +369,7 @@ def run_twostage(
     budget: float,
     delta: float,
     rule: str = "threshold",
+    judge_labels: pd.DataFrame | JudgeScreen | None = None,
 ) -> RunResult:
     """Select a rule on a pilot audit, then certify it on a fresh audit.
 
@@ -315,6 +391,10 @@ def run_twostage(
     known, and the certification sample is drawn without replacement from
     the remaining traces. A union bound over the |G| strata in G, whose
     number is fixed once the pilot is conditioned on, gives the guarantee.
+
+    With `judge_labels`, W_s is the judge-clean count C_s in each stratum,
+    both audits sample only judge-clean traces, and the guarantee covers the
+    retained judge-clean pool without assuming the judge is accurate.
     """
     if rule not in RULES:
         raise ValueError(f"rule must be one of {RULES}")
@@ -326,14 +406,20 @@ def run_twostage(
             "audit must be drawn from traces that were not in the pilot"
         )
 
-    pilot_counts = audit_counts(corpus, pilot_labels)
+    screen = screen_corpus(corpus, judge_labels) if judge_labels is not None else None
+    pilot_counts = audit_counts(corpus, pilot_labels, screen=screen)
     pilot_est = plugin_scores(pilot_counts)
     pilot_choice = choose_rule(pilot_counts, pilot_est, budget, rule)
     gstar = np.flatnonzero(pilot_choice["mask"])
     k = len(gstar)
 
-    cert_counts = audit_counts(corpus, cert_labels)
+    cert_counts = audit_counts(corpus, cert_labels, screen=screen)
     weights = pilot_counts.weights
+    original_total = (
+        pilot_counts.total_weight
+        if pilot_counts.total_weight is not None
+        else float(weights.sum())
+    )
     m = cert_counts.m
     warnings: list[str] = []
 
@@ -353,7 +439,11 @@ def run_twostage(
         "estimated_risk": (
             float(weighted_mean(pilot_est[gstar], weights[gstar])) if k else None
         ),
-        "strata": _strata_block(pilot_counts, extra=lambda i: {"estimate": float(pilot_est[i])}),
+        "strata": _strata_block(
+            pilot_counts,
+            extra=lambda i: {"estimate": float(pilot_est[i])},
+            screen=screen,
+        ),
     }
 
     n_p = pilot_counts.n
@@ -380,6 +470,7 @@ def run_twostage(
                 "pilot_n_wrong": int(x_p[i]),
                 "estimate": float(est_both[i]),
             },
+            screen=screen,
         )
     else:
         alpha_value = delta / k
@@ -398,22 +489,42 @@ def run_twostage(
         certified = bool(bound <= budget + 1e-12)
         if certified:
             kept_keys = [pilot_counts.keys[i] for i in gstar]
-            keep, keep_hash = _keep_and_digest(corpus, kept_keys)
-            guarantee = {
-                "confidence": 1.0 - delta,
-                "budget": budget,
-                "risk_bound": bound,
-                "scope": (
+            keep, keep_hash = _keep_and_digest(corpus, kept_keys, screen=screen)
+            if screen is None:
+                scope = (
                     "realized retained pool, given this corpus, the pilot audit, and the "
                     "certification audit"
-                ),
-                "statement": (
+                )
+                statement = (
                     f"With probability at least {1.0 - delta:.2f}, at most {pct(bound, 2)} of the "
                     f"retained traces are wrong (the budget was {pct(budget, 2)}). The retained set "
                     "was chosen by the pilot audit before the certification labels were drawn, and "
                     "the certification labels are correct gold labels on a fresh sample of the "
                     "traces in the retained strata that were not in the pilot."
-                ),
+                )
+            else:
+                scope = (
+                    "realized retained judge-clean pool, given this corpus, the judge labels, "
+                    "the pilot audit, and the certification audit"
+                )
+                statement = (
+                    f"With probability at least {1.0 - delta:.2f}, at most {pct(bound, 2)} of the "
+                    f"retained judge-clean traces are wrong (the budget was {pct(budget, 2)}). "
+                    f"The judge labels (digest {screen.digest}) were fixed before the pilot audit "
+                    "was drawn, so the judge-clean traces formed the fixed pool that both audits "
+                    "sampled from. The retained set was chosen by the pilot audit before the "
+                    "certification labels were drawn, and the certification labels are correct "
+                    "gold labels on a fresh sample of the judge-clean traces in the retained "
+                    "strata that were not in the pilot. No assumption is made about the judge's "
+                    "accuracy: missed errors remain for the audits to find, and correctly flagged "
+                    "traces are only left out of the retained pool."
+                )
+            guarantee = {
+                "confidence": 1.0 - delta,
+                "budget": budget,
+                "risk_bound": bound,
+                "scope": scope,
+                "statement": statement,
             }
         else:
             keep, keep_hash, guarantee = None, None, None
@@ -427,7 +538,9 @@ def run_twostage(
             "retained_strata": [stratum_dict(pilot_counts.keys[i]) for i in gstar],
             "retained_names": [stratum_label(pilot_counts.keys[i]) for i in gstar],
             "n_retained": int(round(float(weights[gstar].sum()))),
-            "fraction_retained": float(weights[gstar].sum() / weights.sum()),
+            "fraction_retained": (
+                float(weights[gstar].sum() / original_total) if original_total > 0 else 0.0
+            ),
             "estimated_risk": float(weighted_mean(est_both[gstar], weights[gstar])),
             "risk_upper_bound": bound,
             "keep_digest": keep_hash,
@@ -451,6 +564,7 @@ def run_twostage(
                 "pilot_n_wrong": int(x_p[i]),
                 "estimate": float(est_both[i]),
             },
+            screen=screen,
         )
 
     cert = {
@@ -467,12 +581,18 @@ def run_twostage(
             "simultaneous": "bonferroni_over_retained_strata",
         },
         "audit": _labels_block(cert_labels),
-        "strata": strata,
-        "pilot": pilot_block,
-        "decision": decision,
-        "guarantee": guarantee,
-        "warnings": warnings,
     }
+    if screen is not None:
+        cert["screening"] = screening_block(screen)
+    cert.update(
+        {
+            "strata": strata,
+            "pilot": pilot_block,
+            "decision": decision,
+            "guarantee": guarantee,
+            "warnings": warnings,
+        }
+    )
     return RunResult(certificate=cert, keep=keep, counts=cert_counts, choice=pilot_choice)
 
 
@@ -524,6 +644,14 @@ def certificate_markdown(cert: dict) -> str:
         f"{corpus['n_accepted']:,} accepted by the verifier"
     )
     lines.append(f"- Corpus digest: `{corpus['digest']}`")
+    screening = cert.get("screening")
+    if screening is not None:
+        lines.append(
+            f"- Judge screening: {screening['n_clean']:,} of {screening['n_accepted']:,} accepted "
+            f"traces marked clean (judge label 1); {screening['n_flagged']:,} flagged "
+            f"({screening['n_uncertain']:,} as UNCERTAIN)"
+        )
+        lines.append(f"- Judge labels digest: `{screening['labels_digest']}`")
     lines.append(f"- Method: `{method}`")
     lines.append(f"- Budget: {pct(params['budget'], 2)} wrong traces in the retained pool")
     lines.append(f"- Confidence: {pct(1.0 - params['delta'], 0)} (delta = {params['delta']})")
@@ -580,16 +708,30 @@ def certificate_markdown(cert: dict) -> str:
     lines.append("## Strata")
     lines.append("")
     strata = cert["strata"]
+    screened = screening is not None
     if method == "twostage_cp":
-        headers = [
-            "Stratum",
-            "Weight",
-            "Pilot n",
-            "Pilot wrong",
-            "Cert n",
-            "Cert wrong",
-            "Upper bound",
-        ]
+        if screened:
+            headers = [
+                "Stratum",
+                "Accepted",
+                "Flagged",
+                "Clean weight",
+                "Pilot n",
+                "Pilot wrong",
+                "Cert n",
+                "Cert wrong",
+                "Upper bound",
+            ]
+        else:
+            headers = [
+                "Stratum",
+                "Weight",
+                "Pilot n",
+                "Pilot wrong",
+                "Cert n",
+                "Cert wrong",
+                "Upper bound",
+            ]
         rows = []
         for s in strata:
             ub = (
@@ -597,24 +739,41 @@ def certificate_markdown(cert: dict) -> str:
                 if s.get("in_pilot_rule") and s.get("upper_bound") is not None
                 else "n/a"
             )
-            rows.append(
-                [
-                    s["stratum"],
-                    f"{s['weight']:,}",
-                    s.get("pilot_n_audited", 0),
-                    s.get("pilot_n_wrong", 0),
-                    s["n_audited"],
-                    s["n_wrong"],
-                    ub,
-                ]
-            )
+            row = [s["stratum"]]
+            if screened:
+                row += [f"{s.get('n_accepted', 0):,}", f"{s.get('n_flagged', 0):,}"]
+            row += [
+                f"{s['weight']:,}",
+                s.get("pilot_n_audited", 0),
+                s.get("pilot_n_wrong", 0),
+                s["n_audited"],
+                s["n_wrong"],
+                ub,
+            ]
+            rows.append(row)
     else:
-        headers = ["Stratum", "Weight", "Audited", "Wrong", "Rate", "Upper bound"]
+        if screened:
+            headers = [
+                "Stratum",
+                "Accepted",
+                "Flagged",
+                "Clean weight",
+                "Audited",
+                "Wrong",
+                "Rate",
+                "Upper bound",
+            ]
+        else:
+            headers = ["Stratum", "Weight", "Audited", "Wrong", "Rate", "Upper bound"]
         rows = []
         for s in strata:
             ub = pct(s["upper_bound"], 2) if s.get("upper_bound") is not None else "n/a"
             rate = pct(s["wrong_rate"], 2) if s["wrong_rate"] is not None else "n/a"
-            rows.append([s["stratum"], f"{s['weight']:,}", s["n_audited"], s["n_wrong"], rate, ub])
+            row = [s["stratum"]]
+            if screened:
+                row += [f"{s.get('n_accepted', 0):,}", f"{s.get('n_flagged', 0):,}"]
+            row += [f"{s['weight']:,}", s["n_audited"], s["n_wrong"], rate, ub]
+            rows.append(row)
     lines.append(table(headers, rows))
     lines.append("")
     if cert["warnings"]:
@@ -678,8 +837,14 @@ def verify_certificate(
     labels: pd.DataFrame | None = None,
     pilot_labels: pd.DataFrame | None = None,
     keep: pd.DataFrame | None = None,
+    judge_labels: pd.DataFrame | JudgeScreen | None = None,
 ) -> Verification:
-    """Recompute a certificate from the corpus and labels and compare."""
+    """Recompute a certificate from the corpus and labels and compare.
+
+    A screened certificate carries a `screening` block and needs the same
+    judge labels to verify. Unscreened certificates need no judge labels, and
+    passing judge labels for one is an error rather than being ignored.
+    """
     problems: list[str] = []
     notes: list[str] = []
     if not isinstance(cert, dict):
@@ -700,13 +865,48 @@ def verify_certificate(
     if method == "twostage_cp" and pilot_labels is None:
         problems.append("pilot_labels: this certificate needs the pilot labels to verify")
         return Verification(False, problems, notes)
+    has_screening = "screening" in cert
+    if has_screening and judge_labels is None:
+        problems.append(
+            "judge_labels: this certificate has a screening block and cannot be verified "
+            "without the judge labels"
+        )
+        return Verification(False, problems, notes)
+    if not has_screening and judge_labels is not None:
+        problems.append(
+            "judge_labels: judge labels were given but the certificate has no screening block"
+        )
+        return Verification(False, problems, notes)
+    if has_screening:
+        actual_screen = cert.get("screening")
+        if not isinstance(actual_screen, dict):
+            problems.append("screening: missing or not an object")
+            return Verification(False, problems, notes)
+        try:
+            given_digest = screen_corpus(corpus, judge_labels).digest
+        except (AuditError, ValueError, KeyError, TypeError) as exc:
+            problems.append(f"judge_labels: {exc}")
+            return Verification(False, problems, notes)
+        if actual_screen.get("labels_digest") != given_digest:
+            problems.append(
+                "judge_labels: the judge labels file does not match the digest in the certificate"
+            )
+            return Verification(False, problems, notes)
 
     try:
         budget = float(params["budget"])
         delta = float(params["delta"])
         rule = params.get("rule", "threshold")
         if method == "twostage_cp":
-            result = run_twostage(corpus, pilot_labels, labels, budget=budget, delta=delta, rule=rule)
+            result = run_twostage(
+                corpus,
+                pilot_labels,
+                labels,
+                budget=budget,
+                delta=delta,
+                rule=rule,
+                judge_labels=judge_labels,
+            )
         elif method == "oneshot_cp":
             result = run_oneshot(
                 corpus,
@@ -716,10 +916,17 @@ def verify_certificate(
                 rule=rule,
                 simultaneous=params.get("simultaneous", "bonferroni"),
                 method="certified",
+                judge_labels=judge_labels,
             )
         else:
             result = run_oneshot(
-                corpus, labels, budget=budget, delta=delta, rule=rule, method="plugin"
+                corpus,
+                labels,
+                budget=budget,
+                delta=delta,
+                rule=rule,
+                method="plugin",
+                judge_labels=judge_labels,
             )
     except (AuditError, ValueError, KeyError, TypeError) as exc:
         problems.append(f"could not recompute the certificate: {exc}")
@@ -735,6 +942,14 @@ def verify_certificate(
         actual_pilot = cert.get("pilot") or {}
         if actual_pilot.get("labels_digest") != expected["pilot"]["labels_digest"]:
             problems.append("pilot_labels: the pilot labels file does not match the digest in the certificate")
+    if "screening" in expected:
+        actual_screen = cert.get("screening")
+        if not isinstance(actual_screen, dict):
+            actual_screen = {}
+        if actual_screen.get("labels_digest") != expected["screening"]["labels_digest"]:
+            problems.append(
+                "judge_labels: the judge labels file does not match the digest in the certificate"
+            )
     if problems:
         return Verification(False, problems, notes)
 
@@ -744,11 +959,10 @@ def verify_certificate(
         "corpus",
         "parameters",
         "audit",
-        "strata",
-        "pilot",
-        "decision",
-        "guarantee",
     ]
+    if "screening" in expected:
+        checked_top.append("screening")
+    checked_top += ["strata", "pilot", "decision", "guarantee"]
     for key in checked_top:
         if key not in cert:
             problems.append(f"{key}: missing")
@@ -766,6 +980,11 @@ def verify_certificate(
         bound = expected["decision"]["risk_upper_bound"]
         if bound is None or bound > budget + 1e-12:
             problems.append("guarantee: certified is true but the recomputed bound exceeds the budget")
+    if "screening" in expected:
+        notes.append(
+            "Certificate is judge-screened: the guarantee covers the retained judge-clean pool; "
+            "judge accuracy is not assumed."
+        )
     if method == "plugin":
         notes.append("Method is plugin: the numbers are point estimates and no risk guarantee is claimed.")
     elif cert.get("certified") is False:

@@ -526,3 +526,294 @@ def test_cli_seeded_design_and_ingest(tmp_path, capsys):
         == 2
     )
     assert "missing required columns" in capsys.readouterr().err
+
+
+def test_cli_judge_screened_flow(tmp_path, capsys):
+    corpus_path = tmp_path / "corpus.csv"
+    traces_from_prompts(standard_prompts()).to_csv(corpus_path, index=False)
+    # Clean: K=1,S=1 -> 2, K=2,S=1 -> 1, K=2,S=2 -> 5, K=4,S=3 -> 0.
+    flagged = {"d0#0", "d0#1", "d0#2", "b1#1"}
+    uncertain = {"a2#1"}
+    rows = []
+    for row in traces_from_prompts(standard_prompts()).itertuples():
+        if not row.verdict:
+            continue
+        tid = row.trace_id
+        if tid in flagged:
+            label = 0
+        elif tid in uncertain:
+            label = "UNCERTAIN"
+        else:
+            label = 1
+        rows.append({"trace_id": tid, "judge_label": label})
+    rows.append({"trace_id": "e0#0", "judge_label": 0})
+    judge_path = tmp_path / "judge.csv"
+    pd.DataFrame(rows).to_csv(judge_path, index=False)
+
+    design_dir = tmp_path / "design"
+    assert (
+        main(
+            [
+                "design",
+                str(corpus_path),
+                "--n",
+                "8",
+                "--seed",
+                "1",
+                "--judge-labels",
+                str(judge_path),
+                "--out",
+                str(design_dir),
+            ]
+        )
+        == 0
+    )
+    out = capsys.readouterr().out
+    assert "Wrote 8 sampled labels" in out
+    assert (
+        "Judge screening: 8 of 13 accepted traces marked clean (judge label 1); "
+        "5 flagged (1 as UNCERTAIN)." in out
+    )
+    meta = json.loads((design_dir / "design.json").read_text(encoding="utf-8"))
+    assert meta["screening"]["n_clean"] == 8 and meta["screening"]["n_flagged"] == 5
+    key = pd.read_csv(design_dir / "key.csv", dtype={"trace_id": str})
+    assert len(key) == 8
+    assert not set(key["trace_id"]) & (flagged | uncertain)
+
+    filled = _fill(design_dir / "sheet.csv", design_dir / "key.csv", lambda tid: 1)
+    labels_path = tmp_path / "labels.csv"
+    assert (
+        main(
+            [
+                "ingest",
+                "--key",
+                str(design_dir / "key.csv"),
+                "--rater-a",
+                str(filled),
+                "--out",
+                str(labels_path),
+            ]
+        )
+        == 0
+    )
+    capsys.readouterr()
+
+    cert_dir = tmp_path / "cert"
+    assert (
+        main(
+            [
+                "certify",
+                str(corpus_path),
+                "--labels",
+                str(labels_path),
+                "--judge-labels",
+                str(judge_path),
+                "--budget",
+                "0.1",
+                "--out",
+                str(cert_dir),
+            ]
+        )
+        == 0
+    )
+    capsys.readouterr()
+    cert = json.loads((cert_dir / "certificate.json").read_text(encoding="utf-8"))
+    assert cert["certified"] is True and "screening" in cert
+    assert cert["decision"]["n_retained"] == 8
+    assert cert["decision"]["fraction_retained"] == pytest.approx(8 / 13)
+    keep = pd.read_csv(cert_dir / "keep.csv", dtype={"trace_id": str})
+    assert len(keep) == 13 and int(keep["keep"].sum()) == 8
+    assert (keep.loc[keep["trace_id"].isin(flagged | uncertain), "keep"] == 0).all()
+
+    base_verify = [
+        "verify",
+        str(cert_dir / "certificate.json"),
+        str(corpus_path),
+        "--labels",
+        str(labels_path),
+        "--keep",
+        str(cert_dir / "keep.csv"),
+    ]
+    assert main(base_verify + ["--judge-labels", str(judge_path)]) == 0
+    out = capsys.readouterr().out
+    assert out.startswith("VALID") and "judge-screened" in out
+    assert main(base_verify) == 1
+    out = capsys.readouterr().out
+    assert out.startswith("INVALID") and "judge_labels" in out
+
+    altered = pd.read_csv(judge_path)
+    altered.loc[0, "judge_label"] = "0"
+    altered_path = tmp_path / "judge_altered.csv"
+    altered.to_csv(altered_path, index=False)
+    assert main(base_verify + ["--judge-labels", str(altered_path)]) == 1
+    out = capsys.readouterr().out
+    assert out.startswith("INVALID") and "judge_labels" in out
+
+    report_md = tmp_path / "report.md"
+    assert (
+        main(
+            [
+                "report",
+                str(corpus_path),
+                "--labels",
+                str(labels_path),
+                "--judge-labels",
+                str(judge_path),
+                "--budget",
+                "0.1",
+                "--out",
+                str(report_md),
+            ]
+        )
+        == 0
+    )
+    capsys.readouterr()
+    text = report_md.read_text(encoding="utf-8")
+    assert "## Judge screening" in text
+    assert "judge-clean accepted traces" in text
+
+    # labels on a judge-flagged trace are rejected with a clear message
+    bad_labels = tmp_path / "bad_labels.csv"
+    pd.DataFrame({"trace_id": ["d0#0"], "gold": [1]}).to_csv(bad_labels, index=False)
+    assert (
+        main(
+            [
+                "report",
+                str(corpus_path),
+                "--labels",
+                str(bad_labels),
+                "--judge-labels",
+                str(judge_path),
+                "--out",
+                str(tmp_path / "bad_report.md"),
+            ]
+        )
+        == 2
+    )
+    assert "judge did not mark clean" in capsys.readouterr().err
+
+    plan_md = tmp_path / "plan.md"
+    assert (
+        main(
+            [
+                "plan",
+                str(corpus_path),
+                "--labels",
+                str(labels_path),
+                "--judge-labels",
+                str(judge_path),
+                "--budget",
+                "0.2",
+                "--sizes",
+                "4,8",
+                "--replicates",
+                "10",
+                "--out",
+                str(plan_md),
+            ]
+        )
+        == 0
+    )
+    capsys.readouterr()
+    plan_text = plan_md.read_text(encoding="utf-8")
+    assert "Judge screening:" in plan_text and "judge-clean counts" in plan_text
+
+    # A two-stage certification design also draws only from the clean pool.
+    pilot_path = tmp_path / "pilot.csv"
+    pd.DataFrame(
+        {"trace_id": ["c0#0", "b0#0", "a0#0"], "gold": [1, 1, 1]}
+    ).to_csv(pilot_path, index=False)
+    cert_design = tmp_path / "cert_design"
+    assert (
+        main(
+            [
+                "design",
+                str(corpus_path),
+                "--n",
+                "4",
+                "--seed",
+                "0",
+                "--for-cert",
+                "--pilot-labels",
+                str(pilot_path),
+                "--judge-labels",
+                str(judge_path),
+                "--budget",
+                "0.99",
+                "--out",
+                str(cert_design),
+            ]
+        )
+        == 0
+    )
+    out = capsys.readouterr().out
+    assert "stage: certification" in out and "Judge screening:" in out
+    cert_meta = json.loads((cert_design / "design.json").read_text(encoding="utf-8"))
+    assert cert_meta["screening"]["n_clean"] == 8
+    assert sorted(cert_meta["pilot_retained"]) == ["K=1,S=1", "K=2,S=1", "K=2,S=2"]
+    cert_key = pd.read_csv(cert_design / "key.csv", dtype={"trace_id": str})
+    assert len(cert_key) == 4
+    assert not set(cert_key["trace_id"]) & ({"c0#0", "b0#0", "a0#0"} | flagged | uncertain)
+    cert_filled = _fill(cert_design / "sheet.csv", cert_design / "key.csv", lambda tid: 1)
+    cert_labels = tmp_path / "cert_labels.csv"
+    assert (
+        main(
+            [
+                "ingest",
+                "--key",
+                str(cert_design / "key.csv"),
+                "--rater-a",
+                str(cert_filled),
+                "--out",
+                str(cert_labels),
+            ]
+        )
+        == 0
+    )
+    capsys.readouterr()
+    ts_dir = tmp_path / "ts_cert"
+    assert (
+        main(
+            [
+                "certify",
+                str(corpus_path),
+                "--labels",
+                str(cert_labels),
+                "--pilot-labels",
+                str(pilot_path),
+                "--method",
+                "twostage",
+                "--judge-labels",
+                str(judge_path),
+                "--budget",
+                "0.99",
+                "--out",
+                str(ts_dir),
+            ]
+        )
+        == 0
+    )
+    capsys.readouterr()
+    ts_cert = json.loads((ts_dir / "certificate.json").read_text(encoding="utf-8"))
+    assert ts_cert["method"] == "twostage_cp" and ts_cert["certified"] is True
+    assert ts_cert["screening"]["n_clean"] == 8
+    assert (
+        main(
+            [
+                "verify",
+                str(ts_dir / "certificate.json"),
+                str(corpus_path),
+                "--labels",
+                str(cert_labels),
+                "--pilot-labels",
+                str(pilot_path),
+                "--judge-labels",
+                str(judge_path),
+                "--keep",
+                str(ts_dir / "keep.csv"),
+            ]
+        )
+        == 0
+    )
+    out = capsys.readouterr().out
+    assert out.startswith("VALID") and "method: twostage_cp" in out

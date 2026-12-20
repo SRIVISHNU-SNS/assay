@@ -7,6 +7,10 @@ table to a verified certificate. The short version is:
 report -> plan -> design -> label -> ingest -> certify -> verify
 ```
 
+If a cheap automatic judge screens accepted traces before the human audit, add
+`--judge-labels judge.csv` to `report`, `plan`, `design`, `certify`, and
+`verify`; section 3 covers the file format and what changes.
+
 The commands below use a file called `corpus.parquet`. Any table format
 parquet, csv, tsv, jsonl, or json, works for every command that takes a
 corpus. Python equivalents live in `assay.corpus`, `assay.audit`,
@@ -80,7 +84,7 @@ assay design corpus.parquet --n 400 --allocation proportional --seed 2026 --out 
 | `responses/<blind_id>.txt` | rater | Full response text for each sampled item. |
 | `RATER_INSTRUCTIONS.md` | rater | Label definitions and judging rules. |
 | `key.csv` | organizer only | Real `trace_id`, `blind_id`, `prompt_id`, optional `group`, `K`, `S`, `stratum`, plus `is_seed` and `seed_gold` when seed items are planted. Never send this to raters. |
-| `design.json` | organizer | Stage, corpus digest, seed, allocation, `n_sampled` audit items, `n_seeds`, a `seed_planting` summary when seeds are used, and per-stratum weights, available traces, and allocated counts. |
+| `design.json` | organizer | Stage, corpus digest, seed, allocation, `n_sampled` audit items, `n_seeds`, a `seed_planting` summary when seeds are used, a `screening` summary when judge labels are used, and per-stratum weights, available traces, and allocated counts. |
 
 Sampling is a simple random sample without replacement of accepted traces
 within each stratum, independent across strata. `--allocation` picks how the
@@ -138,6 +142,90 @@ Things to know when building a seed table:
   than five wrong seeds or fewer than five correct seeds were scored.
 - Do not reuse sheets from an earlier audit as seeds. A rater who recognizes
   an item may remember the answer, and the check would flatter them.
+
+### Screening with an automated judge
+
+A judge is any automatic labeler, usually a cheap model prompt or a string
+check, that labels every accepted trace `1` (looks correct), `0` (looks
+wrong), or `UNCERTAIN`. Assay never treats that label as a gold label. It
+uses the judge only to choose which accepted traces the human audit samples
+from: traces labeled `1` are candidates for retention, and every other
+accepted trace is flagged and dropped.
+
+Make the judge labels once, before drawing the audit sample, and keep the
+file. It is a table with `trace_id` and `judge_label` (or `label`) columns
+and one row per accepted trace:
+
+| `trace_id` | `judge_label` |
+|---|---|
+| `p0#0` | `1` |
+| `p0#1` | `0` |
+| `p12#1` | `UNCERTAIN` |
+
+Labels are parsed like rater labels: `1`/`correct`/`true`/`yes` mean clean,
+`0`/`wrong`/`false`/`no` mean flagged, and `UNCERTAIN` (or `?`) is flagged
+and counted separately. Rows for traces the verifier rejected may be
+included and are ignored. A missing accepted trace, a trace id not in the
+corpus, a repeated id, or a blank or unknown label stops the command with an
+error; nothing is dropped silently.
+
+```
+# Same workflow as above, with judge labels added.
+assay report corpus.parquet --judge-labels judge.csv --budget 0.05 --delta 0.10
+assay plan corpus.parquet --judge-labels judge.csv --budget 0.05 --sizes 200,400
+assay design corpus.parquet --n 400 --allocation proportional --seed 2026 \
+    --judge-labels judge.csv --out audit/main
+# ... label and ingest audit/main as usual ...
+assay certify corpus.parquet --labels audit/main/labels.csv \
+    --judge-labels judge.csv --budget 0.05 --delta 0.10 --out results/oneshot
+assay verify results/oneshot/certificate.json corpus.parquet \
+    --labels audit/main/labels.csv --judge-labels judge.csv \
+    --keep results/oneshot/keep.csv
+```
+
+How the files change:
+
+- The design samples a simple random sample without replacement from the
+  judge-clean accepted traces of each stratum, so `sheet.csv` and `key.csv`
+  look the same as without a judge and contain only clean traces. The
+  allocation weights are the judge-clean counts `C_s`, recorded as `weight`
+  in `design.json` alongside `n_accepted` and `n_flagged` for every stratum.
+  `design.json` also records the `screening` summary (`labels_digest`,
+  `n_accepted`, `n_clean`, `n_flagged`, `n_uncertain`, `keep_rule`).
+- `ingest` does not change. The resolved labels only cover the clean traces
+  that were sampled. `certify` rejects a labels file that contains a trace
+  the judge flagged, because that trace was never in the audited pool.
+- A screened certificate has an extra `screening` block and binds the judge
+  labels by digest. Its bound, retained set, and `n_retained` refer to the
+  retained judge-clean traces, while `fraction_retained` still divides by
+  all accepted traces in the corpus. `keep.csv` still has one row per
+  accepted trace; flagged accepted traces are present with `keep = 0`.
+- `verify` requires `--judge-labels` for a screened certificate and fails if
+  the file's digest differs. Passing `--judge-labels` for an unscreened
+  certificate is also an error, so old certificates verify exactly as
+  before, without the flag.
+- Two-stage audits work the same way: add `--judge-labels` to `design
+  --for-cert` and to the pilot and certification `certify` calls. Both
+  samples are drawn from the judge-clean traces, and the pilot traces are
+  excluded from the certification sample as usual.
+- In Python, `design_audit`, `run_oneshot`, `run_twostage`,
+  `verify_certificate`, `build_report`, and `plan_audit` accept
+  `judge_labels=` as a table or as a precomputed `JudgeScreen` from
+  `screen_corpus(corpus, table)`. Reusing the screen skips re-validating the
+  table; a screen computed for a different corpus is rejected.
+
+No assumption is made about the judge's accuracy. A judge that catches wrong
+traces makes the clean pool cleaner and lets a fixed label budget retain
+more; a judge that flags many correct traces shrinks the pool and the kept
+share; a judge that misses errors leaves them in the pool for the human
+sample to find, and a judge that flags correct traces more readily than wrong
+ones can leave a clean pool that is dirtier than the accepted corpus. The
+guarantee still covers that clean pool; what the judge controls is how much
+can be kept, not whether the bound is valid. Two failure modes void a
+screened guarantee: changing the judge, its prompt, or its threshold after
+looking at human labels and reusing the same audit, and labeling flagged
+traces by hand and mixing them into the clean sample. Decide the judge and
+freeze its labels before `design`, and let `verify` check the digest.
 
 ## 4. Collect labels
 
@@ -244,6 +332,11 @@ assay certify corpus.parquet --labels audit/main/labels.csv \
     --simultaneous bonferroni --out results/oneshot
 ```
 
+Add `--judge-labels judge.csv` to certify a judge-screened audit. For a
+screened audit the procedure treats the judge-clean count `C_s` as the
+stratum weight; the arithmetic and the options are otherwise the same, and
+the certificate gains a `screening` block.
+
 The one-shot procedure computes an exact one-sided bound `U_s` for every
 stratum (spending `delta / m` per stratum with Bonferroni, or the Sidak
 level), then keeps the largest candidate set under the budget. With
@@ -271,6 +364,11 @@ assay certify corpus.parquet --method twostage \
     --rule threshold --budget 0.05 --delta 0.10 --out results/twostage
 ```
 
+For a judge-screened two-stage audit, add `--judge-labels judge.csv` to each
+of the three commands. Both the pilot and certification samples are drawn
+from judge-clean traces, and the certificate's `screening` block covers both
+stages.
+
 `--for-cert` recomputes the pilot rule from `--pilot-labels` and `--budget`
 so both sides use the same rule family and budget; it refuses to draw a
 design if the pilot kept nothing. The certification design samples from the
@@ -295,13 +393,16 @@ assay verify results/oneshot/certificate.json corpus.parquet \
     --labels audit/main/labels.csv --keep results/oneshot/keep.csv
 ```
 
-For a two-stage certificate add `--pilot-labels pilot/pilot_labels.csv`.
-`verify` exits non-zero if anything does not match. See
-`docs/certificate-format.md` for the fields and what is checked.
+For a two-stage certificate add `--pilot-labels pilot/pilot_labels.csv`; for
+a judge-screened certificate add `--judge-labels judge.csv`. `verify` exits
+non-zero if anything does not match. See `docs/certificate-format.md` for the
+fields and what is checked.
 
 To build a training set, join `keep.csv` on `trace_id` and keep the rows with
 `keep == 1`. `keep.csv` lists every accepted trace of the corpus with a 0 or
-1, not only the retained ones.
+1, not only the retained ones. In a screened certificate, judge-flagged
+accepted traces appear in `keep.csv` with `keep = 0`; they are never kept,
+and the certificate says nothing about their wrong rate.
 
 ## 8. Things that void the guarantee
 
@@ -330,5 +431,15 @@ The bound is only as good as the audit behind it. In particular:
 - **Reusing the same labels for selection and certification outside the
   two-stage method.** Both certified methods account for their own
   selection; ad hoc looks at the labels followed by a different rule do not.
+- **Changing or reusing the judge screen in a screened audit.** Judge labels
+  must be complete and fixed before the audit sample is drawn. Tuning the
+  judge or its threshold after seeing human labels and then reusing the same
+  audit breaks the fixed-pool premise. The certificate covers only the
+  retained judge-clean traces; its validity does not assume the judge is
+  accurate, but changing the judge invalidates the binding digest.
+- **Mixing flagged traces back in.** In a screened audit the human sample
+  contains only judge-clean traces. Labeling flagged traces and adding them
+  to the retained set is outside the certificate. `keep.csv` marks every
+  flagged accepted trace with `keep = 0`.
 
 The full statement of assumptions and proofs is in `docs/methods.md`.

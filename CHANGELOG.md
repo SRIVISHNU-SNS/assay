@@ -23,6 +23,31 @@ All notable changes to Assay are recorded in this file. The format follows
   `seed_check`; seeded rows are excluded from resolved labels, rater tallies,
   and kappa. Rater instructions note that some items may be consistency
   checks.
+- Judge screening before the human audit: `screen_corpus` validates a judge
+  labels table (`trace_id`, `judge_label` or `label`; `1` clean, `0` or
+  `UNCERTAIN` flagged) against a corpus and returns a reusable `JudgeScreen`
+  with per-stratum clean counts and a labels digest; `screening_block`
+  summarizes it. `design_audit`, `run_oneshot`, `run_twostage`,
+  `verify_certificate`, `build_report`, and `plan_audit` accept
+  `judge_labels=`. The CLI adds `--judge-labels` to `design` (including
+  `--for-cert`), `certify`, `verify`, `report`, and `plan`. Audits sample
+  only judge-clean accepted traces, weights become the judge-clean counts,
+  and the exact hypergeometric guarantee covers the retained judge-clean
+  pool without assuming the judge is accurate.
+- Screened certificates add an optional `screening` block (`labels_digest`,
+  `n_accepted`, `n_clean`, `n_flagged`, `n_uncertain`, `keep_rule`) and
+  per-stratum `n_accepted`/`n_flagged`; `keep.csv` keeps flagged accepted
+  traces with `keep = 0`, and `fraction_retained` still uses all accepted
+  traces as the denominator. The schema tag and unscreened certificates are
+  unchanged. `assay verify` requires judge labels for a screened
+  certificate, rejects them for an unscreened one, and checks the digest
+  before recomputing.
+- Monte Carlo validation of judge screening under fixed useful,
+  uninformative, and adversarial judges (`validation/judge.py`), with saved
+  results in `validation/results/JUDGE_RESULTS.md`.
+- Tests for judge screening: label validation and digest, screened designs,
+  one-shot and two-stage certificates, flagged-trace handling, verification,
+  reporting, planning, precomputed screens, and the CLI flow.
 
 ## [0.1.0] - 2026-12-20
 

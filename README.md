@@ -13,12 +13,13 @@ Assay is 0.1.0 (alpha). The API and the certificate schema may change before 1.0
 - **Blinded, stratified audit design.** Accepted traces are grouped into strata by `(K, S)`: how many traces the prompt had and how many the verifier accepted, optionally crossed with a group column. `assay design` draws a simple random sample without replacement in each stratum, gives every sampled trace a random blind id, and writes a rater sheet, response files, and a separate private key. Raters never see `K`, `S`, the verifier verdict, or the real trace id.
 - **Label ingestion.** One or two raters, optional adjudication, a stated policy for `UNCERTAIN`, raw agreement and Cohen's kappa, and resolution of blind ids back to real trace ids.
 - **Seeded rater checks.** Plant items with known gold labels into the blinded sheet (`assay design --seed-items`), shuffled with the audit sample under the same blind ids. `assay ingest` reports each rater's accuracy with a 95% interval, miss rate and false-alarm rate with upper limits, and advisory warnings when the check is too small or accuracy is weak. Seeds never enter the resolved labels or a certificate.
+- **Judge screening with an exact guarantee.** A cheap automatic judge (a model call, heuristic, or string check) can label every accepted trace clean, wrong, or uncertain before the human audit (`--judge-labels`). Raters sample only the judge-clean traces, and the same exact bound covers the retained judge-clean pool without assuming anything about the judge's accuracy. A useful judge lets the same label budget keep far more of the corpus; an uninformative or adversarial judge reduces what is kept or leaves a dirtier pool for the audit to catch. Flagged traces are dropped and stay outside the certificate.
 - **Exact finite-population bounds.** `hypergeom_upper` inverts the hypergeometric law of a sample drawn without replacement, so there is no large-stratum or normal approximation. Simultaneous coverage across strata uses Bonferroni or Sidak. A binomial Clopper-Pearson limit is not used, because it is not always conservative under sampling without replacement; `docs/methods.md` has the counterexample.
 - **Two certified procedures.**
   - *One-shot* (`assay certify --method certified`): one audit, a simultaneous exact bound for every stratum, and the largest threshold or ranked candidate set whose weighted bound fits the budget.
   - *Two-stage* (`--method twostage`): a cheap pilot audit picks the retained strata by point estimate, then a fresh disjoint certification audit bounds the unseen remainder of those strata. The bound is conditional on the pilot and uses a union bound over the strata the pilot kept.
   - A `plugin` method is available for exploratory looks. It uses point estimates, claims no guarantee, and says so in every output.
-- **Certificates that can be checked.** `certificate.json`, `certificate.md`, `keep.csv`, and `labels.csv` (demo). `assay verify` and `verify_certificate` recompute the whole certificate from the corpus, the labels, the optional pilot labels, and the keep list, and report every mismatch.
+- **Certificates that can be checked.** `certificate.json`, `certificate.md`, `keep.csv`, and `labels.csv` (demo). `assay verify` and `verify_certificate` recompute the whole certificate from the corpus, the labels, the optional pilot labels, the optional judge labels, and the keep list, and report every mismatch.
 - **Audit size planning.** `assay plan` simulates one-shot and two-stage audits under assumed stratum risks to estimate the label budget needed for a target chance of certifying and keeping enough of the pool.
 - **Corpus reporting.** Strata, trace-weighted versus prompt-balanced views, a model-based sensitivity table that needs no labels, and audit tables once labels exist.
 - **OpenR1-Math-220k adapter** (`assay convert --format openr1`) and an end to end demo on a slice of shard 0.
@@ -86,6 +87,23 @@ assay certify corpus.parquet --method twostage --pilot-labels pilot_labels.csv \
 
 The CLI reference is `assay <command> --help` for `report`, `design`, `ingest`, `certify`, `verify`, `plan`, and `convert`.
 
+If an automatic judge has labeled every accepted trace, add `--judge-labels judge.csv` to `report`, `plan`, `design`, `certify`, and `verify`. The file has `trace_id` and `judge_label` (or `label`) columns: `1` means clean and is a candidate for retention, `0` or `UNCERTAIN` flags the trace and drops it.
+
+```
+assay design corpus.parquet --n 400 --allocation proportional --seed 2026 \
+    --judge-labels judge.csv --out audit/main
+#    ... label and ingest audit/main as above ...
+
+assay certify corpus.parquet --labels audit/main/labels.csv \
+    --judge-labels judge.csv --budget 0.05 --delta 0.10 --out results/oneshot
+
+assay verify results/oneshot/certificate.json corpus.parquet \
+    --labels audit/main/labels.csv --judge-labels judge.csv \
+    --keep results/oneshot/keep.csv
+```
+
+Only judge-clean accepted traces are sampled or kept. `certificate.json` gains a `screening` block with the judge labels digest and clean and flagged counts, and `keep.csv` still lists every accepted trace, with flagged ones marked `keep = 0`. Freeze the judge labels before drawing the sample and keep the file: `verify` refuses a screened certificate without the same judge labels, and the certificate's guarantee does not depend on the judge being right. `docs/audit-guide.md` covers the table format and the failure modes.
+
 ## Quick start with Python
 
 ```python
@@ -131,6 +149,27 @@ assert check.ok
 
 In this toy example the audit is a census of the small `K=2,S=1` stratum (10 labels for 10 traces), so its bound is exactly the observed rate, while the large stratum is sampled 10 of 60 and its bound stays above zero even though every audited trace was marked correct. The full API is exported from `assay`; `assay.plan` and `assay.report` hold the planner and report functions.
 
+The same workflow with a judge screen uses `screen_corpus`, which validates the judge labels once and returns a reusable `JudgeScreen` with per-stratum clean counts and a digest:
+
+```python
+from assay import screen_corpus
+
+# Pretend the judge flags every trace ending in "#1"; in a real run these labels come from your judge.
+judge = pd.DataFrame(
+    {
+        "trace_id": corpus.accepted["trace_id"].astype(str),
+        "judge_label": [0 if t.endswith("#1") else 1 for t in corpus.accepted["trace_id"]],
+    }
+)
+screen = screen_corpus(corpus, judge)
+design = design_audit(corpus, n=20, allocation="equal", seed=7, judge_labels=screen)
+# ... label the sheet and ingest it to get labels ...
+result = run_oneshot(corpus, labels, budget=0.30, delta=0.10, judge_labels=screen)
+assert verify_certificate(result.certificate, corpus, labels, keep=result.keep, judge_labels=screen).ok
+```
+
+`design_audit`, `run_oneshot`, `run_twostage`, `verify_certificate`, `build_report`, and `plan_audit` accept `judge_labels=` as a table or as the `JudgeScreen`; reusing the screen avoids re-validating the table. Here the judge flags 30 of the 60 traces in `K=2,S=2` and leaves `K=2,S=1` untouched, so the audit samples only the 40 judge-clean traces; with every audited trace marked correct, all 40 are retained (57.1% of the 70 accepted traces) and the 30 flagged traces are dropped.
+
 ## What a certificate looks like
 
 From the one-shot demo in `examples/openr1/results/oneshot/certificate.md`:
@@ -149,7 +188,7 @@ From the one-shot demo in `examples/openr1/results/oneshot/certificate.md`:
 >
 > With probability at least 0.90, at most 4.20% of the retained traces are wrong (the budget was 5.00%). The guarantee covers the pool actually kept from this corpus. It rests on two assumptions: the audit labels are correct gold labels, and they were collected on a probability sample of each stratum (as `assay design` draws) independently of the verifier's verdict.
 
-The JSON record carries the same numbers plus per-stratum counts, bounds, the labels digest, and the keep digest. `docs/certificate-format.md` describes every field and what `assay verify` checks.
+The JSON record carries the same numbers plus per-stratum counts, bounds, the labels digest, and the keep digest. A judge-screened certificate adds an optional `screening` block with the judge labels digest and clean and flagged counts; its stratum rows add `n_accepted` and `n_flagged`, and its guarantee names the retained judge-clean pool. Unscreened certificates keep exactly the same shape as before. `docs/certificate-format.md` describes every field and what `assay verify` checks.
 
 ## Example on OpenR1-Math-220k
 
@@ -179,13 +218,26 @@ Both certified procedures stay inside `delta = 10%`: the 95% upper confidence li
 
 The plugin comparator, run on the same 800-label audits with no guarantee, selected a set every time; the selected pool's true wrong rate was above budget in 664 of 3,000 replicates (22.13%, 95% UCL 23.42%), the point estimate sat below the true wrong rate in 1,217 replicates (40.57%, 95% UCL 42.06%), and the mean kept share was 87.0%. The whole pool's true wrong rate in this population is 7.33% against a 7% budget, so keeping it is a violation.
 
-The population is synthetic, only one configuration is simulated, and the guarantee comes from the proof in `docs/methods.md`; the simulation supports it and shows the cost of exactness. Full output and limitations are in `validation/results/RESULTS.md`.
+`validation/judge.py` checks judge screening in the same spirit. It builds a fixed four-stratum population (700 prompts, 1,400 accepted traces, true wrong rate 8.93%), fixes three judges once before any audit is drawn (useful, uninformative, and adversarial) and repeats the one-shot certified audit on each judge's clean pool for 1,000 replicates at a 7% budget and 90% confidence with 400 labels (one run uses 200). The adversarial judge catches only 10% of wrong traces while flagging 60% of correct ones, so its clean pool is dirtier than the accepted corpus (true wrong rate 18.39%). Every rate below is out of all 1,000 replicates; an uncertified replicate retains nothing and cannot violate a bound or the budget.
+
+| Audit (400 labels unless noted) | Judge-clean / flagged | Clean pool's true wrong rate | Certified | Bound violations (95% UCL) | Budget violations (95% UCL) | Mean kept share | Mean true wrong rate when certified |
+|---|---:|---:|---:|---|---|---:|---:|
+| No judge (accepted pool) | 1,400 / 0 | 8.93% | 86.6% | 0 (0.30%) | 0 (0.30%) | 26.6% | 1.63% |
+| Useful judge | 1,190 / 210 | 2.86% | 100% | 0 (0.30%) | 0 (0.30%) | 79.2% | 2.42% |
+| Useful judge, 200 labels | 1,190 / 210 | 2.86% | 100% | 0 (0.30%) | 0 (0.30%) | 27.8% | 0.07% |
+| Uninformative judge | 840 / 560 | 9.05% | 54.6% | 0 (0.30%) | 0 (0.30%) | 14.0% | 2.85% |
+| Adversarial judge | 609 / 791 | 18.39% | 37.0% | 24, 2.40% (3.36%) | 0 (0.30%) | 4.1% | 3.82% |
+
+Across all five certified procedures the largest 95% upper confidence limit on the bound-violation rate is 3.36% and on the budget-violation rate is 0.30%, both below `delta = 10%`. The judge's accuracy never enters the bound: for a fixed judge screen the judge-clean traces in each stratum are a fixed finite pool before sampling, so the hypergeometric argument is exact whatever the judge's error rate. A useful judge lowers the clean pool's wrong rate enough that the same 400 labels keep more of the corpus, and 200 labels still certify every replicate. The uninformative judge shrinks the retained pool without making it cleaner; the adversarial judge leaves a pool dirtier than the accepted corpus, so certification is harder and retentions are smaller. Those are costs of a bad judge, not failures of the guarantee.
+
+Both populations are synthetic, only one configuration is simulated in each, and the guarantees come from the proof in `docs/methods.md`; the simulations support the claims and show the cost of exactness. Full output and limitations are in `validation/results/RESULTS.md` and `validation/results/JUDGE_RESULTS.md`.
 
 ## What the guarantee assumes
 
 The bounds are exact given the design, and the documentation is explicit about what voids them (see `docs/methods.md`):
 
 - **The audit labels must be correct.** Assay does not model rater error. Two raters with adjudication, a reported kappa, and seeded check items reduce the risk and can flag a rater who is getting items wrong; they do not remove the risk.
+- **In a screened audit, the judge labels must be fixed before sampling.** Assay does not assume the judge is accurate: the bound covers whatever judge-clean pool the labels define, and a bad judge costs retained data or leaves a dirtier pool for the audit to catch. But changing the judge or its threshold after seeing audit labels and reusing the same audit breaks the guarantee, and the certificate says nothing about the wrong rate of flagged traces. The judge labels digest binds the screen and catches a swapped file.
 - **The sample must follow the design.** Stratified simple random sampling without replacement, independent across strata, with sample sizes fixed before labels are seen. Dropping sampled items based on their content breaks the guarantee. `UNCERTAIN` defaults to wrong for that reason.
 - **The verifier verdicts define the pool.** Assay audits correctness among accepted traces. It does not measure the verifier's recall or the quality of rejected traces.
 - **The estimand is trace-weighted.** Every accepted trace counts once. Prompt-balanced or token-weighted training is a different quantity.
@@ -196,11 +248,12 @@ The bounds are exact given the design, and the documentation is explicit about w
 
 | Document | Contents |
 |---|---|
-| `docs/methods.md` | Setting, exact hypergeometric bound and proof, binomial counterexample, simultaneous bounds, one-shot and two-stage rules and proofs, plugin selection, assumptions, seed-based rater checks, planner, validation pointer. |
-| `docs/audit-guide.md` | Step by step CLI guide to running an audit, from trace table to verified certificate, with rater rules, seeded checks, and ingestion rules. |
-| `docs/certificate-format.md` | Certificate JSON schema, digests, method identifiers, and what `assay verify` checks. |
+| `docs/methods.md` | Setting, exact hypergeometric bound and proof, binomial counterexample, simultaneous bounds, one-shot and two-stage rules and proofs, judge screening and its proof, plugin selection, assumptions, seed-based rater checks, planner, validation. |
+| `docs/audit-guide.md` | Step by step CLI guide to running an audit, from trace table to verified certificate, with rater rules, seeded checks, judge screening, and ingestion rules. |
+| `docs/certificate-format.md` | Certificate JSON schema, digests, optional judge screening block, method identifiers, and what `assay verify` checks. |
 | `examples/openr1/README.md` | The OpenR1-Math-220k demo, its numbers, proxy label caveat, and provenance. |
-| `validation/results/RESULTS.md` | Generated validation report with setup, results, and limitations. |
+| `validation/results/RESULTS.md` | Generated validation report for the certified rules, with setup, results, and limitations. |
+| `validation/results/JUDGE_RESULTS.md` | Generated validation report for judge screening under imperfect judges. |
 | `CHANGELOG.md` | Release notes. |
 
 ## Development
@@ -210,9 +263,10 @@ pip install -e ".[dev]"
 pytest
 ruff check assay tests examples validation
 python validation/coverage.py --reps 300   # quick validation run
+python validation/judge.py --reps 300      # quick judge-screening validation run
 ```
 
-The test suite covers the statistics (including a brute-force coverage check and the binomial counterexample), corpus handling, design and ingestion, certification, verification, planning, reporting, adapters, and the CLI. Contributions are welcome; see `CONTRIBUTING.md`. Security issues: see `SECURITY.md`.
+The test suite covers the statistics (including a brute-force coverage check and the binomial counterexample), corpus handling, design and ingestion, judge screening, certification, verification, planning, reporting, adapters, and the CLI. Contributions are welcome; see `CONTRIBUTING.md`. Security issues: see `SECURITY.md`.
 
 ## Citation and license
 

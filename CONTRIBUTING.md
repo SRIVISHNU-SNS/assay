@@ -21,10 +21,11 @@ ruff check assay tests examples validation
 ```
 
 The test suite is fast and does not touch the network. The optional
-validation script takes a few minutes:
+validation scripts take a few minutes:
 
 ```
 python validation/coverage.py --reps 300
+python validation/judge.py --reps 300
 ```
 
 ## What a pull request should include
