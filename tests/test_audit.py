@@ -222,6 +222,9 @@ def test_design_target_keys_exclusion_and_caps(standard_corpus):
     d_small = design_audit(standard_corpus, 10, target_keys=[(None, 1, 1)], seed=0)
     assert d_small.meta["n_sampled"] == 2
     assert set(d_small.key["trace_id"]) == {"c0#0", "c1#0"}
+    assert d_small.meta["warnings"] == [
+        "Only 2 of 10 requested labels could be sampled; the target pool was smaller than requested."
+    ]
     # excluded traces never come back, and the cap shrinks
     d_ex = design_audit(
         standard_corpus,
@@ -243,6 +246,9 @@ def test_design_target_keys_exclusion_and_caps(standard_corpus):
     assert d_empty.meta["n_sampled"] == 0
     assert len(d_empty.sheet) == 0 and len(d_empty.key) == 0
     assert "blind_id" in d_empty.key.columns and "stratum" in d_empty.key.columns
+    assert d_empty.meta["warnings"] == [
+        "No accepted traces were available for the requested target; the design contains 0 sampled labels."
+    ]
     with pytest.raises(AuditError):
         design_audit(standard_corpus, 4, target_keys=[(None, 9, 9)])
     with pytest.raises(AuditError):

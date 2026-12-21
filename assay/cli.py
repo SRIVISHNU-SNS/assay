@@ -146,6 +146,8 @@ def cmd_design(args) -> int:
         f"Wrote {design.meta['n_sampled']} sampled labels to {args.out} "
         f"(stage: {design.meta['stage']}, allocation: {args.allocation}, seed: {args.seed})."
     )
+    for warning in design.meta.get("warnings", []):
+        print(f"WARNING: {warning}")
     screening = design.meta.get("screening")
     if screening:
         print(
