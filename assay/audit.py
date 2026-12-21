@@ -343,6 +343,13 @@ def design_audit(
             "blinded": True,
             "strata": [],
         }
+        warnings = []
+        if int(n) > 0:
+            warnings.append(
+                "No accepted traces were available for the requested target; the design contains 0 sampled labels."
+            )
+        if warnings:
+            meta["warnings"] = warnings
         if screen is not None:
             meta["screening"] = screening_block(screen)
         meta.update(extra_meta or {})
@@ -468,6 +475,19 @@ def design_audit(
         "blinded": True,
         "strata": strata_meta,
     }
+    warnings = []
+    if int(real_n) < int(n):
+        missing = int(n) - int(real_n)
+        if int(real_n) == 0:
+            warnings.append(
+                "No accepted traces were available for the requested target; the design contains 0 sampled labels."
+            )
+        else:
+            warnings.append(
+                f"Only {int(real_n)} of {int(n)} requested labels could be sampled; the target pool was smaller than requested."
+            )
+    if warnings:
+        meta["warnings"] = warnings
     if n_plant:
         planted = [int(gold) for flag, gold in zip(is_seed, combined["_seed_gold"].tolist()) if flag]
         meta["seed_planting"] = {
