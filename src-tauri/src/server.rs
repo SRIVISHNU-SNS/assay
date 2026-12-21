@@ -172,3 +172,102 @@ impl ServerManager {
         Ok(StreamOutcome { content, timing, cancelled })
     }
 }
+
+pub fn build_chat_body(messages: Vec<Value>, max_tokens: u32, temperature: f32) -> Value {
+    let mut system_parts: Vec<Value> = Vec::new();
+    let mut contents: Vec<Value> = Vec::new();
+
+    for message in messages {
+        let role = message.get("role").and_then(|v| v.as_str()).unwrap_or("");
+        match role {
+            "system" => {
+                if let Some(text) = message.get("content").and_then(|v| v.as_str()) {
+                    let text = text.trim();
+                    if !text.is_empty() {
+                        system_parts.push(json!({ "text": text }));
+                    }
+                }
+            }
+            "user" | "assistant" => {
+                let role = if role == "assistant" { "model" } else { "user" };
+                let parts = gemini_parts(message.get("content"));
+                if !parts.is_empty() {
+                    contents.push(json!({ "role": role, "parts": parts }));
+                }
+            }
+            _ => {}
+        }
+    }
+
+    let mut body = json!({
+        "contents": contents,
+        "generationConfig": {
+            "maxOutputTokens": max_tokens,
+            "temperature": temperature
+        }
+    });
+
+    if !system_parts.is_empty() {
+        body["systemInstruction"] = json!({ "parts": system_parts });
+    }
+
+    body
+}
+
+fn gemini_parts(content: Option<&Value>) -> Vec<Value> {
+    let Some(content) = content else {
+        return Vec::new();
+    };
+
+    if let Some(text) = content.as_str() {
+        return if text.trim().is_empty() {
+            Vec::new()
+        } else {
+            vec![json!({ "text": text })]
+        };
+    }
+
+    let Some(items) = content.as_array() else {
+        return Vec::new();
+    };
+
+    let mut parts = Vec::new();
+    for item in items {
+        match item.get("type").and_then(|v| v.as_str()).unwrap_or("") {
+            "text" => {
+                if let Some(text) = item.get("text").and_then(|v| v.as_str()) {
+                    if !text.trim().is_empty() {
+                        parts.push(json!({ "text": text }));
+                    }
+                }
+            }
+            "image_url" => {
+                let url = item
+                    .get("image_url")
+                    .and_then(|v| v.get("url"))
+                    .and_then(|v| v.as_str());
+                if let Some((mime_type, data)) = url.and_then(parse_data_url) {
+                    parts.push(json!({
+                        "inlineData": {
+                            "mimeType": mime_type,
+                            "data": data
+                        }
+                    }));
+                }
+            }
+            _ => {}
+        }
+    }
+
+    parts
+}
+
+fn parse_data_url(url: &str) -> Option<(String, String)> {
+    let rest = url.strip_prefix("data:")?;
+    let (meta, data) = rest.split_once(',')?;
+    let mime_type = meta.strip_suffix(";base64")?.trim();
+    if mime_type.is_empty() || data.trim().is_empty() {
+        return None;
+    }
+    Some((mime_type.to_string(), data.to_string()))
+}

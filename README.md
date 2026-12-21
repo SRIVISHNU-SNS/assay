@@ -1,60 +1,56 @@
-﻿# 🤖 Bernard: Local AI Desktop Companion
+﻿# Bernard: Desktop AI Companion
 
-Bernard is a production-grade, fully local AI avatar for Windows. He lives as a transparent, draggable entity on your desktop and provides an intelligent interface for chatting and screen-context analysis using Gemma 4 via `llama.cpp`.
+Bernard is a Windows desktop AI companion built with Tauri. It lives as a small always-on-top avatar, supports quick chat from a docked panel, and can attach screen snips for visual questions.
 
-## 🚀 Key Features
-- **100% Local Inference**: No data ever leaves your machine. Bernard uses Gemma 4 (GGUF) bundled via a hidden `llama-server`.
-- **Intelligent Screen Snipping**: 
-  - Global hotkey (`Alt+B` by default) to capture any monitor.
-  - Interactive overlay to crop and downscale images.
-  - Automatic attachment to chat with prompt-cache preservation.
-- **Windows-Native UX**:
-  - 72x72 transparent avatar with state-based animations.
-  - 420x600 docked panel with markdown support, code highlighting, and tables.
-  - Mixed-DPI correct layout and multi-monitor support.
-- **Performance Optimized**: 
-  - Vulkan acceleration with CPU fallback.
-  - Prompt caching for near-instant follow-up responses.
-  - Pre-warmed overlay windows for <150ms hotkey latency.
+## What it does
 
-## 🛠️ Installation & Setup
+- **Desktop avatar + chat panel**: A transparent, draggable avatar with a docked conversation panel.
+- **Screen snips**: Global hotkey (`Alt+B` by default) to capture a display region and attach it to chat.
+- **Gemini-powered replies**: Sends chat messages (and attached snip images) to the configured Gemini model through the Gemini API.
+- **Local app data**: Conversations, settings, and captured snips are stored locally in `%APPDATA%/com.bernard.desktop`.
+
+## Requirements
+
+- Windows 10/11
+- A Gemini API key
+
+## Development
 
 ### Prerequisites
-- **Windows 10/11**
-- **GPU (Optional)**: NVIDIA/AMD/Intel GPU with Vulkan support is highly recommended for faster inference.
 
-### Installation
-1. Download the `Bernard_Setup.exe` from the releases.
-2. Run the installer.
-3. **Important**: Because the installer is unsigned, Windows Smart App Control may block it. If you receive a "blocked by policy" error:
-   - Open PowerShell as Administrator.
-   - Run: `Set-ItemProperty -Path "HKLM:\\SYSTEM\\CurrentControlSet\\Control\\CI\\Policy" -Name "VerifiedAndReputablePolicyState" -Value 0`
-   - Reboot your computer.
+- Node.js + npm
+- Rust toolchain
+- Tauri prerequisites for Windows
 
-### Model Provisioning
-On first launch, Bernard will guide you to download a model preset:
-- **Faster (E2B)**: Quick responses, lower RAM usage.
-- **Balanced (E4B)**: The sweet spot for most tasks.
-- **Smarter (12B)**: Highest reasoning capability, requires more VRAM/RAM.
+### Run locally
 
-## 📊 Measured Performance
-*Measurements taken on: Windows 10, 16GB RAM, [INSERT GPU]*
+```powershell
+npm install
+npm run app:dev
+```
 
-| Metric | E2B (Faster) | E4B (Balanced) | 12B (Smarter) |
-|---|---|---|---|
-| **TTFT (Time to First Token)** | [TBD] ms | [TBD] ms | [TBD] ms |
-| **Tokens per Second** | [TBD] t/s | [TBD] t/s | [TBD] t/s |
-| **Peak RAM Usage** | [TBD] GB | [TBD] GB | [TBD] GB |
-| **Hotkey Latency** | < 150ms | < 150ms | < 150ms |
+### Build
 
-## ⚙️ Configuration
-Accessible via the settings menu:
-- **Hotkey**: Change the global snip trigger (Default: `Alt+B`).
+```powershell
+npm run app:build
+```
+
+## Configuration
+
+Open Settings in the app to configure:
+
+- **Gemini API key**: Required for chat requests.
+- **Model**: Gemini model ID (default: `gemini-1.5-flash`).
+- **Hotkey**: Global snip shortcut (default: `Alt+B`).
 - **Theme**: Light, Dark, or System.
-- **Avatar Size**: Adjust the visual size of Bernard on your desktop.
-- **Model Paths**: Manually point to GGUF files if you have custom models.
+- **Avatar size**: Desktop avatar size.
 
-## 🔒 Privacy & Security
-- **No Telemetry**: Bernard contains zero tracking or phone-home logic.
-- **Local Storage**: All conversations and snips are stored in `%APPDATA%/com.bernard.desktop` using an encrypted SQLite database.
-- **Strict CSP**: The frontend is locked down with a minimal Content Security Policy.
+## Privacy notes
+
+- Chat text and attached images are sent to Google’s Gemini API when you request a response.
+- Bernard does not include analytics/telemetry code.
+- Local conversation history and snips are stored on your machine.
+
+## License
+
+MIT. See [LICENSE](LICENSE).
