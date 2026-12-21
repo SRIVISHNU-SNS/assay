@@ -247,7 +247,10 @@ def cmd_verify(args) -> int:
     cert_path = Path(args.certificate)
     if not cert_path.exists():
         raise CorpusError(f"certificate not found: {cert_path}")
-    cert = json.loads(cert_path.read_text(encoding="utf-8"))
+    try:
+        cert = json.loads(cert_path.read_text(encoding="utf-8"))
+    except json.JSONDecodeError as exc:
+        raise AuditError(f"certificate is not valid JSON: {cert_path}: {exc}") from exc
     corpus = _load_corpus(args)
     labels = load_labels(args.labels) if args.labels else None
     pilot = load_labels(args.pilot_labels) if args.pilot_labels else None
