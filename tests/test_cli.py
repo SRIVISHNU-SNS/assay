@@ -826,3 +826,18 @@ def test_cli_verify_reports_invalid_json_certificate(tmp_path, capsys):
     err = capsys.readouterr().err
     assert "certificate is not valid JSON" in err
     assert "bad.json" in err
+
+
+def test_cli_design_require_full_sample_fails_without_writing(tmp_path, capsys):
+    corpus_path = tmp_path / "corpus.csv"
+    pd.DataFrame(
+        [
+            {"trace_id": "t1", "prompt_id": "p1", "verdict": 1, "K": 1, "S": 1, "problem": "q1", "response": "r1"},
+            {"trace_id": "t2", "prompt_id": "p2", "verdict": 1, "K": 1, "S": 1, "problem": "q2", "response": "r2"},
+        ]
+    ).to_csv(corpus_path, index=False)
+    out = tmp_path / "audit"
+    assert main(["design", str(corpus_path), "--n", "5", "--seed", "0", "--require-full-sample", "--out", str(out)]) == 2
+    err = capsys.readouterr().err
+    assert "only 2 of 5 requested labels could be sampled" in err
+    assert not out.exists()

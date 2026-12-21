@@ -141,6 +141,12 @@ def cmd_design(args) -> int:
         n_seeds=args.n_seeds,
         judge_labels=judge_labels,
     )
+    if args.require_full_sample and design.meta.get("n_sampled", 0) < design.meta.get("n_requested", 0):
+        missing = design.meta.get("n_requested", 0) - design.meta.get("n_sampled", 0)
+        raise AuditError(
+            f"only {design.meta.get('n_sampled', 0)} of {design.meta.get('n_requested', 0)} requested labels could be sampled; "
+            f"{missing} labels are missing. Re-run with a smaller --n, a different target, or without --require-full-sample."
+        )
     paths = write_design(design, args.out)
     print(
         f"Wrote {design.meta['n_sampled']} sampled labels to {args.out} "
@@ -376,6 +382,11 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument(
         "--judge-labels",
         help="judge labels table (trace_id, judge_label); sample only accepted traces labeled 1",
+    )
+    p.add_argument(
+        "--require-full-sample",
+        action="store_true",
+        help="fail instead of writing a design when fewer than --n labels can be sampled",
     )
     p.add_argument("--out", required=True, help="directory for sheet.csv, key.csv, and responses/")
     p.add_argument("--for-cert", action="store_true", help="draw a certification sample for a pilot rule")
