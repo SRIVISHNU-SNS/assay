@@ -133,8 +133,9 @@ total `n` is split: `equal` (remainder to the largest strata),
 `proportional` (remainder by largest fractional part, at least one per
 stratum when `n` is at least the number of strata), or `sqrt`. Sample sizes
 are capped at the number of traces available; if the requested total cannot
-be placed, the design samples everything it can and records the shortfall in
-`design.json`.
+be placed, the design samples everything it can. Check the CLI output and
+`n_sampled` vs `n_requested` in `design.json` before sending sheets out (a
+judge filter or exclusions can leave fewer rows than requested).
 
 Blinding is not cosmetic. The sheet shows a random id and the problem text,
 never `K`, `S`, the group, or the verifier verdict. The response tail shown

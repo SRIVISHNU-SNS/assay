@@ -367,6 +367,13 @@ def design_audit(
             "blinded": True,
             "strata": [],
         }
+        warnings = []
+        if int(n) > 0:
+            warnings.append(
+                "No accepted traces were available for the requested target; the design contains 0 sampled labels."
+            )
+        if warnings:
+            meta["warnings"] = warnings
         if looks is not None:
             meta["looks"] = int(looks)
         if screen is not None:
@@ -520,6 +527,18 @@ def design_audit(
         "blinded": True,
         "strata": strata_meta,
     }
+    warnings = []
+    if int(real_n) < int(n):
+        if int(real_n) == 0:
+            warnings.append(
+                "No accepted traces were available for the requested target; the design contains 0 sampled labels."
+            )
+        else:
+            warnings.append(
+                f"Only {int(real_n)} of {int(n)} requested labels could be sampled; the target pool was smaller than requested."
+            )
+    if warnings:
+        meta["warnings"] = warnings
     if looks is not None:
         meta["looks"] = int(looks)
     if n_plant:

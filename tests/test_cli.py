@@ -817,3 +817,12 @@ def test_cli_judge_screened_flow(tmp_path, capsys):
     )
     out = capsys.readouterr().out
     assert out.startswith("VALID") and "method: twostage_cp" in out
+
+
+def test_cli_verify_reports_invalid_json_certificate(tmp_path, capsys):
+    bad = tmp_path / "bad.json"
+    bad.write_text("{not json", encoding="utf-8")
+    assert main(["verify", str(bad), "missing.parquet", "--labels", "missing.csv"]) == 2
+    err = capsys.readouterr().err
+    assert "certificate is not valid JSON" in err
+    assert "bad.json" in err

@@ -161,6 +161,8 @@ def cmd_design(args) -> int:
         f"Wrote {design.meta['n_sampled']} sampled labels to {args.out} "
         f"(stage: {design.meta['stage']}, allocation: {args.allocation}, seed: {args.seed})."
     )
+    for warning in design.meta.get("warnings", []):
+        print(f"WARNING: {warning}")
     screening = design.meta.get("screening")
     if screening:
         print(
@@ -344,7 +346,10 @@ def cmd_verify(args) -> int:
         raise CorpusError(
             "give a corpus table to verify a certificate, or pass a .assay proof pack to verify offline"
         )
-    cert = json.loads(cert_path.read_text(encoding="utf-8"))
+    try:
+        cert = json.loads(cert_path.read_text(encoding="utf-8"))
+    except json.JSONDecodeError as exc:
+        raise AuditError(f"certificate is not valid JSON: {cert_path}: {exc}") from exc
     corpus = _load_corpus(args)
     labels = load_labels(args.labels) if args.labels else None
     pilot = load_labels(args.pilot_labels) if args.pilot_labels else None
