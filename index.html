@@ -1,0 +1,1238 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Risk certificates for machine-verified training data</title>
+  <meta name="description" content="Assay measures how often your verifier is wrong with a small blinded human audit and certifies an exact finite-population upper bound anyone can recompute. Local-first, open source, Apache-2.0.">
+  <meta name="theme-color" content="#6B1136">
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="Risk certificates for machine-verified training data">
+  <meta property="og:description" content="A small blinded human audit, an exact finite-population bound, and a certificate anyone can recompute. Runs on 127.0.0.1, makes no network calls.">
+  <meta property="og:image" content="assets/brand/social-preview.jpg">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="icon" href="assets/brand/favicon.svg" type="image/svg+xml">
+  <link rel="preload" href="fonts/instrument-serif.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="fonts/instrument-sans.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="styles.css">
+  <script>document.documentElement.classList.add('js', 'bar-on-wine');</script>
+  <script src="app.js" defer></script>
+</head>
+<body id="top">
+  <a class="skip" href="#content">Skip to content</a>
+
+  <header class="bar" data-bar>
+    <div class="bar-in fx-wrap">
+      <a class="brand" href="#top" aria-label="Assay, home">
+        <img class="brand-logo brand-light" src="assets/brand/assay-fullmark.svg" alt="" width="126" height="40">
+        <img class="brand-logo brand-rev" src="assets/brand/assay-fullmark-reverse.svg" alt="" width="126" height="40">
+      </a>
+      <nav class="rooms" id="site-rooms" aria-label="Site">
+        <a href="#how">How it works</a>
+        <a href="#benchmarks">Benchmarks</a>
+        <a href="#bound">Try the bound</a>
+        <a href="#voices">Evidence</a>
+        <a href="#writing">Writing</a>
+        <a href="https://github.com/SRIVISHNU-SNS/assay/blob/main/docs/audit-guide.md" target="_blank" rel="noopener">Docs</a>
+        <div class="sheet-extra">
+          <a href="https://github.com/SRIVISHNU-SNS/assay" target="_blank" rel="noopener">Star on GitHub <span aria-hidden="true">↗</span></a>
+          <a href="https://github.com/SRIVISHNU-SNS/assay/blob/main/CHANGELOG.md" target="_blank" rel="noopener">Changelog <span aria-hidden="true">↗</span></a>
+        </div>
+      </nav>
+      <div class="bar-end">
+        <a class="btn btn-secondary is-sm bar-docs" href="https://github.com/SRIVISHNU-SNS/assay/blob/main/docs/audit-guide.md" target="_blank" rel="noopener">Audit guide<span class="ar" aria-hidden="true">↗</span></a>
+        <button class="btn btn-primary is-sm bar-cta" type="button" data-copy="Set up Assay in this project. Read https://github.com/SRIVISHNU-SNS/assay/blob/main/docs/audit-guide.md and follow it.">
+          <span class="btn-label" data-sp-label>Copy setup prompt</span>
+        </button>
+        <button class="menu" type="button" aria-expanded="false" aria-controls="site-rooms" data-menu>
+          <span class="sr-only">Menu</span>
+          <span class="menu-glyph" aria-hidden="true"><i></i><i></i></span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main id="content">
+    <!-- 1 · HERO -->
+    <section class="st" aria-labelledby="st-h" data-st>
+      <svg class="st-dots" aria-hidden="true" focusable="false">
+        <defs>
+          <pattern id="st-dotgrid" width="26" height="26" patternUnits="userSpaceOnUse">
+            <circle cx="1.5" cy="1.5" r="1.3" fill="#FFF6F3" fill-opacity="0.13"/>
+          </pattern>
+        </defs>
+        <rect width="100%" height="100%" fill="url(#st-dotgrid)"/>
+      </svg>
+
+      <div class="st-wrap fx-wrap">
+        <div class="st-lead" data-reveal="load">
+          <h1 id="st-h" class="st-h">Trustworthy models <span class="st-nowrap">require <span class="st-sm">assay</span><span class="st-dot">.</span></span></h1>
+          <p class="st-p">Risk certificates for machine-verified training data. A small blinded audit, an exact finite-population bound, and a certificate anyone can recompute.</p>
+          <div class="st-doors">
+            <div class="st-actions">
+              <button class="btn btn-primary is-reverse is-lg" type="button" data-copy="Set up Assay in this project. Read https://github.com/SRIVISHNU-SNS/assay/blob/main/docs/audit-guide.md and follow it.">
+                <span class="btn-label" data-sp-label>Copy setup prompt</span>
+              </button>
+              <a class="btn btn-secondary is-lg" href="https://github.com/SRIVISHNU-SNS/assay/blob/main/docs/methods.md" target="_blank" rel="noopener">Read the methods<span class="btn-arrow" aria-hidden="true">↗</span></a>
+            </div>
+            <button class="st-prompt" type="button" data-copy="Set up Assay in this project. Read https://github.com/SRIVISHNU-SNS/assay/blob/main/docs/audit-guide.md and follow it.">
+              <span class="sp-k">Copy setup prompt</span>
+              <span class="sp-label" data-sp-label aria-live="polite">Set up Assay in this project. Read the audit guide and follow it.</span>
+              <span class="sp-copy" aria-hidden="true"><i></i><i></i></span>
+            </button>
+          </div>
+        </div>
+
+        <figure class="st-fig" data-reveal="load" style="--d:140ms" aria-label="One audit, in motion: 6,972 accepted traces become 400 blind labels, an exact upper bound of 4.20 percent against a 5.00 percent budget, and a certificate keeping 6,382 traces.">
+          <div class="plate" aria-hidden="true">
+            <div class="plate-col plate-in">
+              <div class="plate-col-head">
+                <span class="plate-tag">01 · Traces in</span>
+                <span class="plate-meta">accepted_traces.parquet</span>
+              </div>
+              <p class="plate-big"><span data-count="6972" data-delay="420">6,972</span></p>
+              <p class="plate-cap">accepted traces from OpenR1-Math-220k. Rejected rows are out of scope.</p>
+              <div class="plate-strata">
+                <div class="pst">
+                  <span class="pst-k">K=2,S=2</span><span class="pst-n">6,382</span>
+                  <i class="pst-bar" style="--w:91.5%;--d:0.42s"></i>
+                </div>
+                <div class="pst">
+                  <span class="pst-k">K=2,S=1</span><span class="pst-n">590</span>
+                  <i class="pst-bar" style="--w:8.5%;--d:0.52s"></i>
+                </div>
+              </div>
+            </div>
+
+            <div class="plate-col plate-core">
+              <div class="plate-col-head">
+                <span class="plate-tag">02 · Blind design</span>
+                <span class="plate-meta">400 labels · verdict hidden</span>
+              </div>
+              <div class="plate-board">
+                <div class="plate-grid"><i class="well" style="--i:0"></i><i class="well" style="--i:1"></i><i class="well is-sampled" style="--i:2"></i><i class="well" style="--i:3"></i><i class="well" style="--i:4"></i><i class="well" style="--i:5"></i><i class="well is-sampled" style="--i:6"></i><i class="well" style="--i:7"></i><i class="well" style="--i:8"></i><i class="well is-sampled" style="--i:9"></i><i class="well" style="--i:10"></i><i class="well" style="--i:11"></i><i class="well" style="--i:12"></i><i class="well is-sampled" style="--i:13"></i><i class="well" style="--i:14"></i><i class="well" style="--i:15"></i><i class="well" style="--i:16"></i><i class="well is-sampled is-wrong" style="--i:17"></i><i class="well" style="--i:18"></i><i class="well" style="--i:19"></i><i class="well is-sampled" style="--i:20"></i><i class="well" style="--i:21"></i><i class="well" style="--i:22"></i><i class="well" style="--i:23"></i><i class="well is-sampled" style="--i:24"></i><i class="well" style="--i:25"></i><i class="well" style="--i:26"></i><i class="well" style="--i:27"></i><i class="well is-sampled" style="--i:28"></i><i class="well" style="--i:29"></i><i class="well" style="--i:30"></i><i class="well is-sampled" style="--i:31"></i><i class="well" style="--i:32"></i><i class="well" style="--i:33"></i><i class="well" style="--i:34"></i><i class="well is-sampled" style="--i:35"></i><i class="well" style="--i:36"></i><i class="well" style="--i:37"></i><i class="well" style="--i:38"></i><i class="well is-sampled" style="--i:39"></i><i class="well" style="--i:40"></i><i class="well" style="--i:41"></i><i class="well is-sampled" style="--i:42"></i><i class="well" style="--i:43"></i><i class="well" style="--i:44"></i><i class="well" style="--i:45"></i><i class="well is-sampled" style="--i:46"></i><i class="well" style="--i:47"></i><i class="well" style="--i:48"></i><i class="well is-sampled is-wrong" style="--i:49"></i><i class="well" style="--i:50"></i><i class="well" style="--i:51"></i><i class="well" style="--i:52"></i><i class="well is-sampled" style="--i:53"></i><i class="well" style="--i:54"></i><i class="well" style="--i:55"></i><i class="well" style="--i:56"></i><i class="well is-sampled" style="--i:57"></i><i class="well" style="--i:58"></i><i class="well" style="--i:59"></i><i class="well is-sampled" style="--i:60"></i><i class="well" style="--i:61"></i><i class="well" style="--i:62"></i><i class="well" style="--i:63"></i><i class="well is-sampled" style="--i:64"></i><i class="well" style="--i:65"></i><i class="well" style="--i:66"></i><i class="well" style="--i:67"></i><i class="well is-sampled" style="--i:68"></i><i class="well" style="--i:69"></i><i class="well" style="--i:70"></i><i class="well is-sampled" style="--i:71"></i><i class="well" style="--i:72"></i><i class="well" style="--i:73"></i><i class="well" style="--i:74"></i><i class="well is-sampled" style="--i:75"></i><i class="well" style="--i:76"></i><i class="well" style="--i:77"></i><i class="well" style="--i:78"></i><i class="well is-sampled" style="--i:79"></i><i class="well" style="--i:80"></i><i class="well" style="--i:81"></i><i class="well is-sampled is-wrong" style="--i:82"></i><i class="well" style="--i:83"></i><i class="well" style="--i:84"></i><i class="well" style="--i:85"></i><i class="well is-sampled" style="--i:86"></i><i class="well" style="--i:87"></i><i class="well" style="--i:88"></i><i class="well" style="--i:89"></i><i class="well is-sampled" style="--i:90"></i><i class="well" style="--i:91"></i><i class="well" style="--i:92"></i><i class="well is-sampled" style="--i:93"></i><i class="well" style="--i:94"></i><i class="well" style="--i:95"></i></div>
+                <span class="plate-scan"></span>
+              </div>
+              <div class="plate-legend">
+                <span><i class="lg lg-uns"></i>accepted trace</span>
+                <span><i class="lg lg-sam"></i>blind-sampled</span>
+                <span><i class="lg lg-wrg"></i>marked wrong</span>
+                <span class="plate-legend-n"><b>17</b> wrong in 400</span>
+              </div>
+            </div>
+
+            <div class="plate-col plate-out">
+              <div class="plate-col-head">
+                <span class="plate-tag">03 · Exact bound</span>
+                <span class="plate-meta">budget 5.00%</span>
+              </div>
+              <p class="plate-big"><span data-count="4.20" data-dec="2" data-delay="900">4.20</span><sup>%</sup></p>
+              <p class="plate-cap">exact upper bound on the wrong rate. The noisy stratum is dropped.</p>
+              <div class="plate-gauge">
+                <i class="plate-gauge-fill"></i>
+                <span class="plate-gauge-tick"><em>5.00% budget</em></span>
+              </div>
+              <div class="plate-cert">
+                <span class="plate-seal">
+                  <svg viewBox="0 0 64 64" width="22" height="22" aria-hidden="true"><path d="M25 8H14V56H25" fill="none" stroke="currentColor" stroke-width="7.5"/><path d="M39 8H50V56H39" fill="none" stroke="currentColor" stroke-width="7.5"/><circle cx="32" cy="39" r="7.2" fill="currentColor"/></svg>
+                </span>
+                <span class="plate-cert-t"><b>certificate.json</b><em>6,382 kept · recomputable offline</em></span>
+                <i class="plate-ok">✓</i>
+              </div>
+            </div>
+          </div>
+
+          <ol class="plate-steps">
+            <li><span class="ps-n">01</span><span class="ps-t"><b>Traces in</b><em>6,972 accepted rows</em></span></li>
+            <li><span class="ps-n">02</span><span class="ps-t"><b>Blind design</b><em>400 labels, 2 strata</em></span></li>
+            <li><span class="ps-n">03</span><span class="ps-t"><b>Blind labels</b><em>17 wrong in 400</em></span></li>
+            <li><span class="ps-n">04</span><span class="ps-t"><b>Exact bound</b><em>4.20% ≤ 5.00% budget</em></span></li>
+            <li><span class="ps-n">05</span><span class="ps-t"><b>Certificate</b><em>6,382 kept · proof.assay</em></span></li>
+          </ol>
+        </figure>
+      </div>
+    </section>
+    <!-- 2 · PROOF + WALL -->
+    <section class="proof" aria-labelledby="proof-h">
+      <div class="fx-wrap">
+        <div class="proof-head" data-reveal>
+          <h2 class="proof-h" id="proof-h">Show your work.</h2>
+          <p class="proof-dek">Every figure below is regenerated by a script in this repository.</p>
+        </div>
+        <ul class="proof-row" data-reveal style="--d:80ms" aria-label="Results from the repository">
+          <li><b>6,972</b><span>accepted traces in the OpenR1 demo</span></li>
+          <li><b>3,000</b><span>replicates in the coverage validation</span></li>
+          <li><b>99.5%</b><span>certified one-shot at 800 labels</span></li>
+          <li><b>1.24%</b><span>largest bound-violation UCL, 95%</span></li>
+          <li><b>100%</b><span>certified with a useful judge, 400 labels</span></li>
+        </ul>
+      </div>
+    </section>
+
+    <section class="wall" aria-label="Built for the files your verifier already writes">
+      <div class="fx-wrap wall-head" data-reveal>
+        <span class="wall-rule" aria-hidden="true"></span>
+        <h2 class="wall-h">Built for the files your verifier already writes.</h2>
+        <span class="wall-rule" aria-hidden="true"></span>
+      </div>
+      <div class="wall-rows">
+        <div class="wall-row">
+          <div class="wall-roll">
+            <ul class="wall-track">
+              <li class="wall-logo">Parquet</li>
+              <li class="wall-logo">CSV</li>
+              <li class="wall-logo">TSV</li>
+              <li class="wall-logo">JSONL</li>
+              <li class="wall-logo">JSON</li>
+              <li class="wall-logo">Hugging Face Hub</li>
+              <li class="wall-logo">Pandas</li>
+              <li class="wall-logo">OpenR1 adapter</li>
+              <li class="wall-logo is-cmd">assay report</li>
+              <li class="wall-logo is-cmd">assay design</li>
+              <li class="wall-logo is-cmd">assay ingest</li>
+              <li class="wall-logo is-cmd">assay certify</li>
+              <li class="wall-logo is-cmd">assay verify</li>
+              <li class="wall-logo is-cmd">assay studio</li>
+            </ul>
+            <ul class="wall-track" aria-hidden="true">
+              <li class="wall-logo">Parquet</li>
+              <li class="wall-logo">CSV</li>
+              <li class="wall-logo">TSV</li>
+              <li class="wall-logo">JSONL</li>
+              <li class="wall-logo">JSON</li>
+              <li class="wall-logo">Hugging Face Hub</li>
+              <li class="wall-logo">Pandas</li>
+              <li class="wall-logo">OpenR1 adapter</li>
+              <li class="wall-logo is-cmd">assay report</li>
+              <li class="wall-logo is-cmd">assay design</li>
+              <li class="wall-logo is-cmd">assay ingest</li>
+              <li class="wall-logo is-cmd">assay certify</li>
+              <li class="wall-logo is-cmd">assay verify</li>
+              <li class="wall-logo is-cmd">assay studio</li>
+            </ul>
+          </div>
+        </div>
+        <div class="wall-row is-rev">
+          <div class="wall-roll">
+            <ul class="wall-track">
+              <li class="wall-logo">one-shot</li>
+              <li class="wall-logo">two-stage</li>
+              <li class="wall-logo">sequential looks</li>
+              <li class="wall-logo">judge screening</li>
+              <li class="wall-logo">seed items</li>
+              <li class="wall-logo">two raters + adjudication</li>
+              <li class="wall-logo is-cmd">rater.html</li>
+              <li class="wall-logo is-cmd">proof.assay</li>
+              <li class="wall-logo is-cmd">SHA-256 manifest</li>
+              <li class="wall-logo is-cmd">127.0.0.1</li>
+              <li class="wall-logo">hypergeometric bounds</li>
+              <li class="wall-logo">zero telemetry</li>
+              <li class="wall-logo">Apache-2.0</li>
+              <li class="wall-logo">Python 3.10+</li>
+            </ul>
+            <ul class="wall-track" aria-hidden="true">
+              <li class="wall-logo">one-shot</li>
+              <li class="wall-logo">two-stage</li>
+              <li class="wall-logo">sequential looks</li>
+              <li class="wall-logo">judge screening</li>
+              <li class="wall-logo">seed items</li>
+              <li class="wall-logo">two raters + adjudication</li>
+              <li class="wall-logo is-cmd">rater.html</li>
+              <li class="wall-logo is-cmd">proof.assay</li>
+              <li class="wall-logo is-cmd">SHA-256 manifest</li>
+              <li class="wall-logo is-cmd">127.0.0.1</li>
+              <li class="wall-logo">hypergeometric bounds</li>
+              <li class="wall-logo">zero telemetry</li>
+              <li class="wall-logo">Apache-2.0</li>
+              <li class="wall-logo">Python 3.10+</li>
+            </ul>
+          </div>
+        </div>
+      </div>
+    </section>
+    <!-- 3 · HOW IT WORKS -->
+    <section class="row how" id="how" aria-labelledby="how-h">
+      <div class="fx-wrap">
+        <header class="sec-head" data-reveal>
+          <div class="sec-head-l">
+            <p class="kicker"><i></i>How it works</p>
+            <h2 class="sec-h" id="how-h">Watch one audit go from trace table to <em>certificate</em>.</h2>
+          </div>
+          <p class="sec-sub">Five steps, all run locally on plain files. The walkthrough uses the OpenR1 demo: 6,972 accepted traces, 400 blind labels, two strata, a 5% budget.</p>
+        </header>
+
+        <div class="flow" data-flow data-reveal>
+          <div class="flow-rail" role="tablist" aria-label="Audit steps" aria-orientation="vertical">
+            <button class="flow-tab is-on" type="button" role="tab" id="flow-tab-0" aria-controls="flow-panel-0" aria-selected="true" tabindex="0" data-flow-tab="0">
+              <span class="flow-tab-n">01</span>
+              <span class="flow-tab-b"><span class="flow-tab-t">Traces in</span><span class="flow-tab-d">Read the table your verifier already writes.</span></span>
+            </button>
+            <button class="flow-tab" type="button" role="tab" id="flow-tab-1" aria-controls="flow-panel-1" aria-selected="false" tabindex="-1" data-flow-tab="1">
+              <span class="flow-tab-n">02</span>
+              <span class="flow-tab-b"><span class="flow-tab-t">Blind design</span><span class="flow-tab-d">Sample by stratum and redact what biases a label.</span></span>
+            </button>
+            <button class="flow-tab" type="button" role="tab" id="flow-tab-2" aria-controls="flow-panel-2" aria-selected="false" tabindex="-1" data-flow-tab="2">
+              <span class="flow-tab-n">03</span>
+              <span class="flow-tab-b"><span class="flow-tab-t">Blind labels</span><span class="flow-tab-d">Lock wrong-or-correct marks before seeing the verdict.</span></span>
+            </button>
+            <button class="flow-tab" type="button" role="tab" id="flow-tab-3" aria-controls="flow-panel-3" aria-selected="false" tabindex="-1" data-flow-tab="3">
+              <span class="flow-tab-n">04</span>
+              <span class="flow-tab-b"><span class="flow-tab-t">Exact bound</span><span class="flow-tab-d">Solve the hypergeometric bound. Keep what fits.</span></span>
+            </button>
+            <button class="flow-tab" type="button" role="tab" id="flow-tab-4" aria-controls="flow-panel-4" aria-selected="false" tabindex="-1" data-flow-tab="4">
+              <span class="flow-tab-n">05</span>
+              <span class="flow-tab-b"><span class="flow-tab-t">Certificate</span><span class="flow-tab-d">Write files anyone can recompute offline.</span></span>
+            </button>
+            <div class="flow-foot">
+              <p class="flow-hint">Auto-plays · hover or focus to hold · click a step to jump</p>
+            </div>
+          </div>
+
+          <div class="flow-stage">
+            <div class="flow-top" aria-hidden="true">
+              <span class="flow-top-l"><i></i>audit run · openr1-demo</span>
+              <span class="flow-segs">
+                <i class="flow-seg is-on" data-flow-seg><b></b></i>
+                <i class="flow-seg" data-flow-seg><b></b></i>
+                <i class="flow-seg" data-flow-seg><b></b></i>
+                <i class="flow-seg" data-flow-seg><b></b></i>
+                <i class="flow-seg" data-flow-seg><b></b></i>
+              </span>
+              <span class="flow-top-r"><b data-flow-num>01</b> / 05</span>
+            </div>
+            <div class="flow-panel is-on" role="tabpanel" id="flow-panel-0" aria-labelledby="flow-tab-0" data-flow-panel="0">
+              <div class="flow-vis">
+                <div class="fv fv-in">
+                  <div class="fv-bar"><span class="fv-file"><i></i>accepted_traces.parquet</span><em>6,972 rows</em></div>
+                  <div class="fv-table">
+                    <div class="fv-tr fv-th"><span>trace_id</span><span>prompt</span><span>response</span><span>verifier</span></div>
+                    <div class="fv-tr" style="--r:0"><span>a3f9</span><i class="fv-sk w1"></i><i class="fv-sk w2"></i><em>ACCEPTED</em></div>
+                    <div class="fv-tr" style="--r:1"><span>7c21</span><i class="fv-sk w2"></i><i class="fv-sk w1"></i><em>ACCEPTED</em></div>
+                    <div class="fv-tr" style="--r:2"><span>19bd</span><i class="fv-sk w1"></i><i class="fv-sk w2"></i><em>ACCEPTED</em></div>
+                    <div class="fv-tr" style="--r:3"><span>e042</span><i class="fv-sk w2"></i><i class="fv-sk w1"></i><em>ACCEPTED</em></div>
+                    <div class="fv-tr" style="--r:4"><span>5d17</span><i class="fv-sk w1"></i><i class="fv-sk w2"></i><em>ACCEPTED</em></div>
+                  </div>
+                  <div class="fv-strata">
+                    <div class="fv-stratum">
+                      <span class="fv-stratum-k">K=2,S=1</span>
+                      <b class="fv-stratum-n" data-count="590" data-delay="480">590</b>
+                      <em>accepted traces</em>
+                      <i class="fv-stratum-bar" style="--w:8.5%"></i>
+                    </div>
+                    <div class="fv-stratum">
+                      <span class="fv-stratum-k">K=2,S=2</span>
+                      <b class="fv-stratum-n" data-count="6382" data-delay="560">6,382</b>
+                      <em>accepted traces</em>
+                      <i class="fv-stratum-bar" style="--w:91.5%"></i>
+                    </div>
+                  </div>
+                </div>
+              </div>
+              <div class="flow-copy">
+                <div class="flow-copy-main">
+                  <p class="flow-step">Step 01 · Input</p>
+                  <h3 class="flow-h">Start with the traces your verifier accepted.</h3>
+                  <p class="flow-p">Assay reads the table you already write — Parquet, CSV, TSV, JSONL, or JSON. Rejected rows are out of scope. The OpenR1 demo starts with 6,972 accepted traces.</p>
+                </div>
+                <ul class="flow-facts">
+                  <li><span>File in</span><b>accepted traces, plain table</b></li>
+                  <li><span>Rows here</span><b>6,972 accepted · stratified by K, S</b></li>
+                </ul>
+              </div>
+            </div>
+
+            <div class="flow-panel" role="tabpanel" id="flow-panel-1" aria-labelledby="flow-tab-1" data-flow-panel="1" inert aria-hidden="true">
+              <div class="flow-vis">
+                <div class="fv fv-blind">
+                  <div class="fv-bar"><span class="fv-file"><i></i>blind_label_sheet</span><em>400 labels drawn</em></div>
+                  <div class="fv-blind-grid">
+                    <div class="fv-sheet">
+                      <p class="fv-sheet-k">What the rater sees</p>
+                      <div class="fv-brow" style="--r:0"><span class="fv-k">PROMPT</span><i class="fv-sk w2"></i></div>
+                      <div class="fv-brow" style="--r:1"><span class="fv-k">RESPONSE</span><i class="fv-sk w1"></i></div>
+                      <div class="fv-brow is-hidden" style="--r:2"><span class="fv-k">VERDICT</span><span class="fv-redact" style="--r:0"></span></div>
+                      <div class="fv-brow is-hidden" style="--r:3"><span class="fv-k">STRATUM</span><span class="fv-redact" style="--r:1"></span></div>
+                      <div class="fv-brow is-hidden" style="--r:4"><span class="fv-k">TRACE ID</span><span class="fv-redact" style="--r:2"></span></div>
+                    </div>
+                    <div class="fv-sample">
+                      <p class="fv-sheet-k">A sample, not a census</p>
+                      <div class="fv-mini-grid"><i class="mwell" style="--i:0"></i><i class="mwell is-sampled" style="--i:1"></i><i class="mwell" style="--i:2"></i><i class="mwell" style="--i:3"></i><i class="mwell" style="--i:4"></i><i class="mwell is-sampled" style="--i:5"></i><i class="mwell" style="--i:6"></i><i class="mwell" style="--i:7"></i><i class="mwell is-sampled" style="--i:8"></i><i class="mwell" style="--i:9"></i><i class="mwell" style="--i:10"></i><i class="mwell is-sampled" style="--i:11"></i><i class="mwell" style="--i:12"></i><i class="mwell" style="--i:13"></i><i class="mwell is-sampled" style="--i:14"></i><i class="mwell" style="--i:15"></i><i class="mwell" style="--i:16"></i><i class="mwell" style="--i:17"></i><i class="mwell" style="--i:18"></i><i class="mwell is-sampled" style="--i:19"></i><i class="mwell" style="--i:20"></i><i class="mwell" style="--i:21"></i><i class="mwell" style="--i:22"></i><i class="mwell is-sampled" style="--i:23"></i><i class="mwell" style="--i:24"></i><i class="mwell" style="--i:25"></i><i class="mwell" style="--i:26"></i><i class="mwell is-sampled" style="--i:27"></i><i class="mwell" style="--i:28"></i><i class="mwell" style="--i:29"></i><i class="mwell is-sampled" style="--i:30"></i><i class="mwell" style="--i:31"></i><i class="mwell" style="--i:32"></i><i class="mwell is-sampled" style="--i:33"></i><i class="mwell" style="--i:34"></i><i class="mwell" style="--i:35"></i><i class="mwell" style="--i:36"></i><i class="mwell" style="--i:37"></i><i class="mwell is-sampled" style="--i:38"></i><i class="mwell" style="--i:39"></i><i class="mwell" style="--i:40"></i><i class="mwell is-sampled" style="--i:41"></i><i class="mwell" style="--i:42"></i><i class="mwell" style="--i:43"></i><i class="mwell" style="--i:44"></i><i class="mwell" style="--i:45"></i><i class="mwell" style="--i:46"></i><i class="mwell is-sampled" style="--i:47"></i><i class="mwell" style="--i:48"></i><i class="mwell" style="--i:49"></i><i class="mwell" style="--i:50"></i><i class="mwell" style="--i:51"></i><i class="mwell is-sampled" style="--i:52"></i><i class="mwell" style="--i:53"></i><i class="mwell" style="--i:54"></i><i class="mwell" style="--i:55"></i><i class="mwell is-sampled" style="--i:56"></i><i class="mwell" style="--i:57"></i><i class="mwell is-sampled" style="--i:58"></i><i class="mwell" style="--i:59"></i><i class="mwell" style="--i:60"></i><i class="mwell is-sampled" style="--i:61"></i><i class="mwell" style="--i:62"></i><i class="mwell" style="--i:63"></i><i class="mwell" style="--i:64"></i><i class="mwell" style="--i:65"></i><i class="mwell is-sampled" style="--i:66"></i><i class="mwell" style="--i:67"></i><i class="mwell" style="--i:68"></i><i class="mwell" style="--i:69"></i><i class="mwell is-sampled" style="--i:70"></i><i class="mwell" style="--i:71"></i><i class="mwell" style="--i:72"></i><i class="mwell" style="--i:73"></i><i class="mwell is-sampled" style="--i:74"></i><i class="mwell" style="--i:75"></i><i class="mwell" style="--i:76"></i><i class="mwell is-sampled" style="--i:77"></i><i class="mwell" style="--i:78"></i><i class="mwell" style="--i:79"></i><i class="mwell is-sampled" style="--i:80"></i><i class="mwell" style="--i:81"></i><i class="mwell" style="--i:82"></i><i class="mwell" style="--i:83"></i><i class="mwell is-sampled" style="--i:84"></i><i class="mwell" style="--i:85"></i><i class="mwell" style="--i:86"></i><i class="mwell" style="--i:87"></i><i class="mwell is-sampled" style="--i:88"></i><i class="mwell" style="--i:89"></i><i class="mwell" style="--i:90"></i><i class="mwell is-sampled" style="--i:91"></i><i class="mwell" style="--i:92"></i><i class="mwell" style="--i:93"></i><i class="mwell" style="--i:94"></i><i class="mwell is-sampled" style="--i:95"></i></div>
+                      <div class="fv-split">
+                        <div class="fv-pill"><b>K=2,S=2</b><span>366 labels · kept candidate</span></div>
+                        <div class="fv-pill"><b>K=2,S=1</b><span>34 labels · dropped</span></div>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+              <div class="flow-copy">
+                <div class="flow-copy-main">
+                  <p class="flow-step">Step 02 · Blinded design</p>
+                  <h3 class="flow-h">Hide what would bias the label.</h3>
+                  <p class="flow-p">A seeded probability sample is drawn per stratum. Raters see the prompt and response, but never the verifier’s verdict, the stratum, or the trace id.</p>
+                </div>
+                <ul class="flow-facts">
+                  <li><span>Hidden</span><b>verdict · stratum (K, S) · trace id</b></li>
+                  <li><span>Sampled</span><b>366 labels from K=2,S=2 · 34 from K=2,S=1</b></li>
+                </ul>
+              </div>
+            </div>
+
+            <div class="flow-panel" role="tabpanel" id="flow-panel-2" aria-labelledby="flow-tab-2" data-flow-panel="2" inert aria-hidden="true">
+              <div class="flow-vis">
+                <div class="fv fv-label">
+                  <div class="fv-bar"><span class="fv-file"><i></i>blind_labels.csv</span><em>400 labels locked · 17 wrong</em></div>
+                  <div class="fv-plate">
+                    <div class="fv-plate-grid"><i class="lwell" style="--i:0"></i><i class="lwell" style="--i:1"></i><i class="lwell" style="--i:2"></i><i class="lwell" style="--i:3"></i><i class="lwell" style="--i:4"></i><i class="lwell" style="--i:5"></i><i class="lwell" style="--i:6"></i><i class="lwell" style="--i:7"></i><i class="lwell" style="--i:8"></i><i class="lwell" style="--i:9"></i><i class="lwell" style="--i:10"></i><i class="lwell is-wrong" style="--i:11"></i><i class="lwell" style="--i:12"></i><i class="lwell" style="--i:13"></i><i class="lwell" style="--i:14"></i><i class="lwell" style="--i:15"></i><i class="lwell" style="--i:16"></i><i class="lwell" style="--i:17"></i><i class="lwell" style="--i:18"></i><i class="lwell" style="--i:19"></i><i class="lwell" style="--i:20"></i><i class="lwell" style="--i:21"></i><i class="lwell" style="--i:22"></i><i class="lwell" style="--i:23"></i><i class="lwell" style="--i:24"></i><i class="lwell" style="--i:25"></i><i class="lwell" style="--i:26"></i><i class="lwell is-wrong" style="--i:27"></i><i class="lwell" style="--i:28"></i><i class="lwell" style="--i:29"></i><i class="lwell" style="--i:30"></i><i class="lwell" style="--i:31"></i><i class="lwell" style="--i:32"></i><i class="lwell" style="--i:33"></i><i class="lwell" style="--i:34"></i><i class="lwell" style="--i:35"></i><i class="lwell" style="--i:36"></i><i class="lwell" style="--i:37"></i><i class="lwell" style="--i:38"></i><i class="lwell" style="--i:39"></i><i class="lwell" style="--i:40"></i><i class="lwell" style="--i:41"></i><i class="lwell" style="--i:42"></i><i class="lwell" style="--i:43"></i><i class="lwell is-wrong" style="--i:44"></i><i class="lwell" style="--i:45"></i><i class="lwell" style="--i:46"></i><i class="lwell" style="--i:47"></i><i class="lwell" style="--i:48"></i><i class="lwell" style="--i:49"></i><i class="lwell" style="--i:50"></i><i class="lwell" style="--i:51"></i><i class="lwell" style="--i:52"></i><i class="lwell" style="--i:53"></i><i class="lwell" style="--i:54"></i><i class="lwell" style="--i:55"></i><i class="lwell" style="--i:56"></i><i class="lwell" style="--i:57"></i><i class="lwell" style="--i:58"></i><i class="lwell" style="--i:59"></i><i class="lwell" style="--i:60"></i><i class="lwell" style="--i:61"></i><i class="lwell" style="--i:62"></i><i class="lwell" style="--i:63"></i><i class="lwell" style="--i:64"></i><i class="lwell" style="--i:65"></i><i class="lwell" style="--i:66"></i><i class="lwell" style="--i:67"></i><i class="lwell is-wrong" style="--i:68"></i><i class="lwell" style="--i:69"></i><i class="lwell" style="--i:70"></i><i class="lwell" style="--i:71"></i><i class="lwell" style="--i:72"></i><i class="lwell" style="--i:73"></i><i class="lwell" style="--i:74"></i><i class="lwell" style="--i:75"></i><i class="lwell" style="--i:76"></i><i class="lwell" style="--i:77"></i><i class="lwell" style="--i:78"></i><i class="lwell" style="--i:79"></i><i class="lwell" style="--i:80"></i><i class="lwell" style="--i:81"></i><i class="lwell" style="--i:82"></i><i class="lwell" style="--i:83"></i><i class="lwell" style="--i:84"></i><i class="lwell" style="--i:85"></i><i class="lwell" style="--i:86"></i><i class="lwell" style="--i:87"></i><i class="lwell" style="--i:88"></i><i class="lwell" style="--i:89"></i><i class="lwell" style="--i:90"></i><i class="lwell" style="--i:91"></i><i class="lwell" style="--i:92"></i><i class="lwell is-wrong" style="--i:93"></i><i class="lwell" style="--i:94"></i><i class="lwell" style="--i:95"></i><i class="lwell" style="--i:96"></i><i class="lwell" style="--i:97"></i><i class="lwell" style="--i:98"></i><i class="lwell" style="--i:99"></i><i class="lwell" style="--i:100"></i><i class="lwell" style="--i:101"></i><i class="lwell" style="--i:102"></i><i class="lwell" style="--i:103"></i><i class="lwell" style="--i:104"></i><i class="lwell" style="--i:105"></i><i class="lwell" style="--i:106"></i><i class="lwell" style="--i:107"></i><i class="lwell" style="--i:108"></i><i class="lwell" style="--i:109"></i><i class="lwell" style="--i:110"></i><i class="lwell" style="--i:111"></i><i class="lwell" style="--i:112"></i><i class="lwell" style="--i:113"></i><i class="lwell" style="--i:114"></i><i class="lwell" style="--i:115"></i><i class="lwell" style="--i:116"></i><i class="lwell" style="--i:117"></i><i class="lwell" style="--i:118"></i><i class="lwell" style="--i:119"></i><i class="lwell" style="--i:120"></i><i class="lwell is-wrong" style="--i:121"></i><i class="lwell" style="--i:122"></i><i class="lwell" style="--i:123"></i><i class="lwell" style="--i:124"></i><i class="lwell" style="--i:125"></i><i class="lwell" style="--i:126"></i><i class="lwell" style="--i:127"></i><i class="lwell" style="--i:128"></i><i class="lwell" style="--i:129"></i><i class="lwell" style="--i:130"></i><i class="lwell" style="--i:131"></i><i class="lwell" style="--i:132"></i><i class="lwell" style="--i:133"></i><i class="lwell" style="--i:134"></i><i class="lwell" style="--i:135"></i><i class="lwell" style="--i:136"></i><i class="lwell" style="--i:137"></i><i class="lwell" style="--i:138"></i><i class="lwell" style="--i:139"></i><i class="lwell" style="--i:140"></i><i class="lwell" style="--i:141"></i><i class="lwell" style="--i:142"></i><i class="lwell" style="--i:143"></i><i class="lwell" style="--i:144"></i><i class="lwell" style="--i:145"></i><i class="lwell" style="--i:146"></i><i class="lwell" style="--i:147"></i><i class="lwell" style="--i:148"></i><i class="lwell" style="--i:149"></i><i class="lwell is-wrong" style="--i:150"></i><i class="lwell" style="--i:151"></i><i class="lwell" style="--i:152"></i><i class="lwell" style="--i:153"></i><i class="lwell" style="--i:154"></i><i class="lwell" style="--i:155"></i><i class="lwell" style="--i:156"></i><i class="lwell" style="--i:157"></i><i class="lwell" style="--i:158"></i><i class="lwell" style="--i:159"></i><i class="lwell" style="--i:160"></i><i class="lwell" style="--i:161"></i><i class="lwell" style="--i:162"></i><i class="lwell" style="--i:163"></i><i class="lwell" style="--i:164"></i><i class="lwell" style="--i:165"></i><i class="lwell" style="--i:166"></i><i class="lwell" style="--i:167"></i><i class="lwell" style="--i:168"></i><i class="lwell" style="--i:169"></i><i class="lwell" style="--i:170"></i><i class="lwell" style="--i:171"></i><i class="lwell" style="--i:172"></i><i class="lwell" style="--i:173"></i><i class="lwell" style="--i:174"></i><i class="lwell" style="--i:175"></i><i class="lwell" style="--i:176"></i><i class="lwell" style="--i:177"></i><i class="lwell" style="--i:178"></i><i class="lwell" style="--i:179"></i><i class="lwell" style="--i:180"></i><i class="lwell" style="--i:181"></i><i class="lwell" style="--i:182"></i><i class="lwell" style="--i:183"></i><i class="lwell" style="--i:184"></i><i class="lwell" style="--i:185"></i><i class="lwell" style="--i:186"></i><i class="lwell" style="--i:187"></i><i class="lwell" style="--i:188"></i><i class="lwell is-wrong" style="--i:189"></i><i class="lwell" style="--i:190"></i><i class="lwell" style="--i:191"></i><i class="lwell" style="--i:192"></i><i class="lwell" style="--i:193"></i><i class="lwell" style="--i:194"></i><i class="lwell" style="--i:195"></i><i class="lwell" style="--i:196"></i><i class="lwell" style="--i:197"></i><i class="lwell" style="--i:198"></i><i class="lwell" style="--i:199"></i><i class="lwell" style="--i:200"></i><i class="lwell" style="--i:201"></i><i class="lwell" style="--i:202"></i><i class="lwell" style="--i:203"></i><i class="lwell" style="--i:204"></i><i class="lwell" style="--i:205"></i><i class="lwell" style="--i:206"></i><i class="lwell" style="--i:207"></i><i class="lwell" style="--i:208"></i><i class="lwell" style="--i:209"></i><i class="lwell" style="--i:210"></i><i class="lwell" style="--i:211"></i><i class="lwell" style="--i:212"></i><i class="lwell" style="--i:213"></i><i class="lwell" style="--i:214"></i><i class="lwell" style="--i:215"></i><i class="lwell" style="--i:216"></i><i class="lwell" style="--i:217"></i><i class="lwell" style="--i:218"></i><i class="lwell" style="--i:219"></i><i class="lwell" style="--i:220"></i><i class="lwell" style="--i:221"></i><i class="lwell" style="--i:222"></i><i class="lwell" style="--i:223"></i><i class="lwell" style="--i:224"></i><i class="lwell" style="--i:225"></i><i class="lwell" style="--i:226"></i><i class="lwell" style="--i:227"></i><i class="lwell" style="--i:228"></i><i class="lwell" style="--i:229"></i><i class="lwell" style="--i:230"></i><i class="lwell" style="--i:231"></i><i class="lwell" style="--i:232"></i><i class="lwell is-wrong" style="--i:233"></i><i class="lwell" style="--i:234"></i><i class="lwell" style="--i:235"></i><i class="lwell" style="--i:236"></i><i class="lwell" style="--i:237"></i><i class="lwell" style="--i:238"></i><i class="lwell" style="--i:239"></i><i class="lwell" style="--i:240"></i><i class="lwell" style="--i:241"></i><i class="lwell" style="--i:242"></i><i class="lwell" style="--i:243"></i><i class="lwell" style="--i:244"></i><i class="lwell" style="--i:245"></i><i class="lwell" style="--i:246"></i><i class="lwell" style="--i:247"></i><i class="lwell" style="--i:248"></i><i class="lwell" style="--i:249"></i><i class="lwell" style="--i:250"></i><i class="lwell" style="--i:251"></i><i class="lwell" style="--i:252"></i><i class="lwell" style="--i:253"></i><i class="lwell" style="--i:254"></i><i class="lwell" style="--i:255"></i><i class="lwell" style="--i:256"></i><i class="lwell" style="--i:257"></i><i class="lwell" style="--i:258"></i><i class="lwell" style="--i:259"></i><i class="lwell" style="--i:260"></i><i class="lwell" style="--i:261"></i><i class="lwell" style="--i:262"></i><i class="lwell" style="--i:263"></i><i class="lwell" style="--i:264"></i><i class="lwell" style="--i:265"></i><i class="lwell" style="--i:266"></i><i class="lwell" style="--i:267"></i><i class="lwell" style="--i:268"></i><i class="lwell" style="--i:269"></i><i class="lwell" style="--i:270"></i><i class="lwell" style="--i:271"></i><i class="lwell" style="--i:272"></i><i class="lwell" style="--i:273"></i><i class="lwell" style="--i:274"></i><i class="lwell" style="--i:275"></i><i class="lwell" style="--i:276"></i><i class="lwell" style="--i:277"></i><i class="lwell" style="--i:278"></i><i class="lwell" style="--i:279"></i><i class="lwell" style="--i:280"></i><i class="lwell" style="--i:281"></i><i class="lwell" style="--i:282"></i><i class="lwell" style="--i:283"></i><i class="lwell" style="--i:284"></i><i class="lwell" style="--i:285"></i><i class="lwell" style="--i:286"></i><i class="lwell" style="--i:287"></i><i class="lwell" style="--i:288"></i><i class="lwell" style="--i:289"></i><i class="lwell" style="--i:290"></i><i class="lwell" style="--i:291"></i><i class="lwell" style="--i:292"></i><i class="lwell" style="--i:293"></i><i class="lwell" style="--i:294"></i><i class="lwell" style="--i:295"></i><i class="lwell" style="--i:296"></i><i class="lwell" style="--i:297"></i><i class="lwell" style="--i:298"></i><i class="lwell" style="--i:299"></i><i class="lwell" style="--i:300"></i><i class="lwell" style="--i:301"></i><i class="lwell" style="--i:302"></i><i class="lwell" style="--i:303"></i><i class="lwell" style="--i:304"></i><i class="lwell" style="--i:305"></i><i class="lwell" style="--i:306"></i><i class="lwell" style="--i:307"></i><i class="lwell" style="--i:308"></i><i class="lwell" style="--i:309"></i><i class="lwell" style="--i:310"></i><i class="lwell" style="--i:311"></i><i class="lwell" style="--i:312"></i><i class="lwell" style="--i:313"></i><i class="lwell" style="--i:314"></i><i class="lwell" style="--i:315"></i><i class="lwell" style="--i:316"></i><i class="lwell" style="--i:317"></i><i class="lwell" style="--i:318"></i><i class="lwell" style="--i:319"></i><i class="lwell" style="--i:320"></i><i class="lwell" style="--i:321"></i><i class="lwell" style="--i:322"></i><i class="lwell" style="--i:323"></i><i class="lwell" style="--i:324"></i><i class="lwell" style="--i:325"></i><i class="lwell" style="--i:326"></i><i class="lwell" style="--i:327"></i><i class="lwell" style="--i:328"></i><i class="lwell" style="--i:329"></i><i class="lwell" style="--i:330"></i><i class="lwell" style="--i:331"></i><i class="lwell" style="--i:332"></i><i class="lwell" style="--i:333"></i><i class="lwell" style="--i:334"></i><i class="lwell" style="--i:335"></i><i class="lwell" style="--i:336"></i><i class="lwell" style="--i:337"></i><i class="lwell" style="--i:338"></i><i class="lwell" style="--i:339"></i><i class="lwell" style="--i:340"></i><i class="lwell" style="--i:341"></i><i class="lwell" style="--i:342"></i><i class="lwell" style="--i:343"></i><i class="lwell" style="--i:344"></i><i class="lwell" style="--i:345"></i><i class="lwell" style="--i:346"></i><i class="lwell" style="--i:347"></i><i class="lwell" style="--i:348"></i><i class="lwell" style="--i:349"></i><i class="lwell" style="--i:350"></i><i class="lwell" style="--i:351"></i><i class="lwell" style="--i:352"></i><i class="lwell" style="--i:353"></i><i class="lwell" style="--i:354"></i><i class="lwell" style="--i:355"></i><i class="lwell" style="--i:356"></i><i class="lwell" style="--i:357"></i><i class="lwell" style="--i:358"></i><i class="lwell" style="--i:359"></i><i class="lwell" style="--i:360"></i><i class="lwell" style="--i:361"></i><i class="lwell" style="--i:362"></i><i class="lwell" style="--i:363"></i><i class="lwell" style="--i:364"></i><i class="lwell" style="--i:365"></i><i class="lwell is-drop" style="--i:366"></i><i class="lwell is-drop" style="--i:367"></i><i class="lwell is-drop" style="--i:368"></i><i class="lwell is-drop" style="--i:369"></i><i class="lwell is-drop" style="--i:370"></i><i class="lwell is-drop is-wrong" style="--i:371"></i><i class="lwell is-drop" style="--i:372"></i><i class="lwell is-drop" style="--i:373"></i><i class="lwell is-drop" style="--i:374"></i><i class="lwell is-drop" style="--i:375"></i><i class="lwell is-drop is-wrong" style="--i:376"></i><i class="lwell is-drop" style="--i:377"></i><i class="lwell is-drop" style="--i:378"></i><i class="lwell is-drop" style="--i:379"></i><i class="lwell is-drop" style="--i:380"></i><i class="lwell is-drop" style="--i:381"></i><i class="lwell is-drop is-wrong" style="--i:382"></i><i class="lwell is-drop" style="--i:383"></i><i class="lwell is-drop" style="--i:384"></i><i class="lwell is-drop" style="--i:385"></i><i class="lwell is-drop" style="--i:386"></i><i class="lwell is-drop" style="--i:387"></i><i class="lwell is-drop is-wrong" style="--i:388"></i><i class="lwell is-drop" style="--i:389"></i><i class="lwell is-drop" style="--i:390"></i><i class="lwell is-drop" style="--i:391"></i><i class="lwell is-drop is-wrong" style="--i:392"></i><i class="lwell is-drop" style="--i:393"></i><i class="lwell is-drop" style="--i:394"></i><i class="lwell is-drop is-wrong" style="--i:395"></i><i class="lwell is-drop" style="--i:396"></i><i class="lwell is-drop is-wrong" style="--i:397"></i><i class="lwell is-drop" style="--i:398"></i><i class="lwell is-drop is-wrong" style="--i:399"></i></div>
+                  </div>
+                  <div class="fv-plate-foot">
+                    <span><i class="fv-key is-keep"></i>correct · kept stratum</span>
+                    <span><i class="fv-key is-drop"></i>correct · dropped stratum</span>
+                    <span><i class="fv-key is-wrong"></i>marked wrong</span>
+                    <span class="fv-plate-count"><b>K=2,S=2</b> 366 labels · 9 wrong</span>
+                    <span class="fv-plate-count"><b>K=2,S=1</b> 34 labels · 8 wrong</span>
+                  </div>
+                </div>
+              </div>
+              <div class="flow-copy">
+                <div class="flow-copy-main">
+                  <p class="flow-step">Step 03 · Blind labels</p>
+                  <h3 class="flow-h">Raters mark wrong or correct, blind.</h3>
+                  <p class="flow-p">Labels are collected on the blinded sheets and locked before the verdict is revealed. In the demo: 9 wrong in 366 kept-stratum labels, 8 wrong in 34 dropped-stratum labels. These are proxy boxed-answer labels, not human gold labels.</p>
+                </div>
+                <ul class="flow-facts">
+                  <li><span>K=2,S=2</span><b>366 labels · 9 wrong</b></li>
+                  <li><span>K=2,S=1</span><b>34 labels · 8 wrong</b></li>
+                </ul>
+              </div>
+            </div>
+
+            <div class="flow-panel" role="tabpanel" id="flow-panel-3" aria-labelledby="flow-tab-3" data-flow-panel="3" inert aria-hidden="true">
+              <div class="flow-vis">
+                <div class="fv fv-bound">
+                  <div class="fv-bar"><span class="fv-file"><i></i>exact bound · hypergeometric</span><em>9 wrong / 366 labels</em></div>
+                  <div class="fv-gauge">
+                    <div class="fv-gauge-top">
+                      <div><b class="fv-big"><span data-count="4.20" data-dec="2" data-dur="1000" data-delay="300">4.20</span><sup>%</sup></b><span>upper bound · K=2,S=2</span></div>
+                      <div class="fv-budget"><em>budget</em><b>5.00%</b></div>
+                    </div>
+                    <div class="fv-track"><i class="fv-fill"></i><span class="fv-tick"><em>5.00%</em></span></div>
+                    <div class="fv-gauge-foot"><span class="fv-pass">CERTIFIES</span><span>6,382 traces kept · 590 dropped</span></div>
+                  </div>
+                  <div class="fv-drop">
+                    <div class="fv-drop-h"><b>K=2,S=1</b><span>over budget · dropped · 590 traces</span><em>37.97%</em></div>
+                    <div class="fv-drop-bar"><i></i></div>
+                  </div>
+                </div>
+              </div>
+              <div class="flow-copy">
+                <div class="flow-copy-main">
+                  <p class="flow-step">Step 04 · Exact bound</p>
+                  <h3 class="flow-h">Compute the exact finite-population bound.</h3>
+                  <p class="flow-p">For each stratum, Assay solves the hypergeometric upper bound from the wrong count and sample size. Only strata whose bound fits the budget are kept.</p>
+                </div>
+                <ul class="flow-facts">
+                  <li><span>K=2,S=2</span><b>bound 4.20% ≤ 5.00% budget → kept</b></li>
+                  <li><span>K=2,S=1</span><b>bound 37.97% &gt; 5.00% budget → dropped</b></li>
+                </ul>
+              </div>
+            </div>
+
+            <div class="flow-panel" role="tabpanel" id="flow-panel-4" aria-labelledby="flow-tab-4" data-flow-panel="4" inert aria-hidden="true">
+              <div class="flow-vis">
+                <div class="fv fv-out">
+                  <div class="fv-certdoc">
+                    <div class="fv-cert-head">
+                      <span class="fv-seal"><svg viewBox="0 0 64 64" width="24" height="24" aria-hidden="true"><path d="M25 8H14V56H25" fill="none" stroke="currentColor" stroke-width="7.5"/><path d="M39 8H50V56H39" fill="none" stroke="currentColor" stroke-width="7.5"/><circle cx="32" cy="39" r="7.2" fill="currentColor"/></svg></span>
+                      <span class="fv-cert-t"><em>certificate.json</em><b>Assay certificate · one-shot</b></span>
+                      <span class="fv-pass">CERTIFIED</span>
+                    </div>
+                    <dl class="fv-cert-rows">
+                      <div><dt>Kept stratum</dt><dd>K=2,S=2 · 6,382 traces</dd></div>
+                      <div><dt>Upper bound</dt><dd>4.20% ≤ 5.00% budget</dd></div>
+                      <div><dt>Labels</dt><dd>400 blind · one-shot</dd></div>
+                      <div><dt>Guarantee</dt><dd>exact finite-population</dd></div>
+                    </dl>
+                    <div class="fv-files">
+                      <div style="--r:0"><i></i><b>certificate.json</b><span>bound, decision, guarantee</span></div>
+                      <div style="--r:1"><i></i><b>proof.assay</b><span>recompute proof</span></div>
+                      <div style="--r:2"><i></i><b>keep.csv</b><span>6,382 kept · 590 dropped</span></div>
+                    </div>
+                    <p class="fv-verify"><span>$</span> assay verify proof.assay <b>→ ok, recomputed offline</b></p>
+                  </div>
+                </div>
+              </div>
+              <div class="flow-copy">
+                <div class="flow-copy-main">
+                  <p class="flow-step">Step 05 · Output</p>
+                  <h3 class="flow-h">Get a certificate anyone can recompute.</h3>
+                  <p class="flow-p">Assay writes the certificate, a recompute proof, and the keep list as plain files. Verification re-runs the same arithmetic offline — no service, no telemetry.</p>
+                </div>
+                <ul class="flow-facts">
+                  <li><span>Output</span><b>certificate.json · proof.assay · keep.csv</b></li>
+                  <li><span>Decision</span><b>6,382 kept (91.5%) · 590 dropped</b></li>
+                </ul>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="procs" data-reveal>
+          <div class="proc">
+            <span class="proc-k">One-shot</span>
+            <h4>400 labels, once.</h4>
+            <p>Spend 400 labels in one blind pass. Clean strata certify under the budget; noisy strata are dropped.</p>
+          </div>
+          <div class="proc">
+            <span class="proc-k">Two-stage</span>
+            <h4>150-label pilot, then 600.</h4>
+            <p>Use a small pilot to choose what to keep, then certify that choice with 600 fresh blind labels.</p>
+          </div>
+          <div class="proc">
+            <span class="proc-k">Sequential</span>
+            <h4>Pre-registered looks.</h4>
+            <p>Look at pre-registered interim points and stop early only where the exact bound already holds.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+    <!-- 4 · IN PRACTICE -->
+    <section class="row builds" id="builds" aria-labelledby="builds-h">
+      <div class="fx-wrap">
+        <header class="sec-head" data-reveal>
+          <div class="sec-head-l">
+            <p class="kicker"><i></i>In practice</p>
+            <h2 class="sec-h" id="builds-h">Certify a release, not a vibe.</h2>
+          </div>
+          <p class="sec-sub">A verifier score tells you what it accepted. Assay tells you what that acceptance is worth, before the traces reach a training run. <a class="fx-link" href="https://github.com/SRIVISHNU-SNS/assay/blob/main/docs/audit-guide.md" target="_blank" rel="noopener">Read the audit guide<span class="ar" aria-hidden="true">↗</span></a></p>
+        </header>
+
+        <div class="bc-grid">
+          <article class="bc-card bc-cert" data-reveal>
+            <div class="bc-copy">
+              <h3>Keep only the strata the budget allows.</h3>
+              <p class="bc-p">Accepted traces are not the same as correct traces. Audit a small blinded sample, read the exact upper bound on the wrong rate, and keep only the strata the budget allows.</p>
+              <div class="bc-good">
+                <p class="bc-small">Especially good for</p>
+                <ul class="bc-kinds" aria-label="Especially good for">
+                  <li><i class="kdia" aria-hidden="true"></i>RL training data</li>
+                  <li><i class="kdia" aria-hidden="true"></i>Rejection sampling</li>
+                  <li><i class="kdia" aria-hidden="true"></i>Distillation sets</li>
+                </ul>
+              </div>
+            </div>
+            <div class="bc-cert-art" role="img" aria-label="Certificate result: K=2,S=1 dropped with 590 traces and a 37.97 percent bound; K=2,S=2 kept with 6,382 traces and a 4.20 percent bound against a 5.00 percent budget. Certifies.">
+              <div class="bca-head"><span>assay certify · oneshot_cp</span><em>budget 5.00% · confidence 90%</em></div>
+              <div class="bca-row is-drop">
+                <div class="bca-lab"><b>K=2,S=1</b><span>dropped · 590 traces · 34 labels</span></div>
+                <div class="bca-track"><i style="--w:94.9%"></i><span class="bca-budget" style="--at:12.5%"></span></div>
+                <em class="bca-val">37.97%</em>
+              </div>
+              <div class="bca-row is-keep">
+                <div class="bca-lab"><b>K=2,S=2</b><span>kept · 6,382 traces · 366 labels</span></div>
+                <div class="bca-track"><i style="--w:10.5%"></i><span class="bca-budget" style="--at:12.5%"><em>5.00% budget</em></span></div>
+                <em class="bca-val">4.20%</em>
+              </div>
+              <div class="bca-foot">
+                <div><b>6,382</b><span>kept · 91.5% of accepted traces</span></div>
+                <span class="bca-stamp">CERTIFIES ≤ 5.00%</span>
+              </div>
+            </div>
+          </article>
+
+          <article class="bc-card bc-stack" data-reveal style="--d:80ms">
+            <div class="bc-copy">
+              <h3><span class="bc-mark" aria-hidden="true"><svg viewBox="0 0 64 64" width="22" height="22"><path d="M25 8H14V56H25" fill="none" stroke="currentColor" stroke-width="7.5"/><path d="M39 8H50V56H39" fill="none" stroke="currentColor" stroke-width="7.5"/><circle cx="32" cy="39" r="7.2" fill="currentColor"/></svg></span>Assay in your stack</h3>
+              <p class="bc-p">Start in Studio, script it from Python or the CLI, hand raters one offline HTML file, and ship a proof pack. Every surface reads and writes the same plain files on your machine.</p>
+            </div>
+            <div class="bf">
+              <div class="bf-hub" aria-hidden="true">
+                <span class="bf-ring"></span>
+                <span class="bf-mark"><svg viewBox="0 0 64 64" width="28" height="28"><path d="M25 8H14V56H25" fill="none" stroke="currentColor" stroke-width="7.5"/><path d="M39 8H50V56H39" fill="none" stroke="currentColor" stroke-width="7.5"/><circle cx="32" cy="39" r="7.2" fill="currentColor"/></svg></span>
+                <i class="bf-node"></i><i class="bf-node"></i><i class="bf-node"></i><i class="bf-node"></i>
+              </div>
+              <div class="bf-tools">
+                <a class="bf-tool" href="https://github.com/SRIVISHNU-SNS/assay/blob/main/docs/audit-guide.md#1-build-the-trace-table" target="_blank" rel="noopener">
+                  <span class="bf-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="4" y="4" width="7" height="7"/><rect x="13" y="4" width="7" height="7"/><rect x="4" y="13" width="7" height="7"/><rect x="13" y="13" width="7" height="7"/></svg></span>
+                  <span class="bf-name">Parquet</span>
+                </a>
+                <a class="bf-tool" href="https://github.com/SRIVISHNU-SNS/assay/blob/main/docs/audit-guide.md#1-build-the-trace-table" target="_blank" rel="noopener">
+                  <span class="bf-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16M9 6v12M15 6v12"/></svg></span>
+                  <span class="bf-name">CSV</span>
+                </a>
+                <a class="bf-tool" href="https://github.com/SRIVISHNU-SNS/assay/blob/main/docs/audit-guide.md#1-build-the-trace-table" target="_blank" rel="noopener">
+                  <span class="bf-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M9 4c-2 0-2 2-2 4s0 4-3 4c3 0 3 2 3 4s0 4 2 4M15 4c2 0 2 2 2 4s0 4 3 4c-3 0-3 2-3 4s0 4-2 4M10 12h4"/></svg></span>
+                  <span class="bf-name">JSONL</span>
+                </a>
+                <a class="bf-tool" href="https://github.com/SRIVISHNU-SNS/assay/blob/main/docs/methods.md" target="_blank" rel="noopener">
+                  <span class="bf-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 7h16v10H4zM8 11l2 2-2 2M13 15h4"/></svg></span>
+                  <span class="bf-name">Python</span>
+                </a>
+                <a class="bf-tool" href="https://github.com/SRIVISHNU-SNS/assay/blob/main/docs/audit-guide.md#4-collect-labels" target="_blank" rel="noopener">
+                  <span class="bf-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="5" y="4" width="14" height="16"/><path d="M8 9h8M8 13h5M8 17h3"/></svg></span>
+                  <span class="bf-name">rater.html</span>
+                </a>
+                <a class="bf-tool" href="https://github.com/SRIVISHNU-SNS/assay/blob/main/docs/audit-guide.md" target="_blank" rel="noopener">
+                  <span class="bf-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M5 7l3 3-3 3M11 15h7"/></svg></span>
+                  <span class="bf-name">CLI</span>
+                </a>
+                <a class="bf-tool" href="https://github.com/SRIVISHNU-SNS/assay/blob/main/docs/certificate-format.md" target="_blank" rel="noopener">
+                  <span class="bf-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 3l8 9-8 9-8-9z"/><circle cx="12" cy="12" r="2"/></svg></span>
+                  <span class="bf-name">proof.assay</span>
+                </a>
+                <a class="bf-tool" href="https://github.com/SRIVISHNU-SNS/assay/blob/main/README.md#what-it-does" target="_blank" rel="noopener">
+                  <span class="bf-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="14"/><path d="M4 10h16M10 10v9"/></svg></span>
+                  <span class="bf-name">Studio</span>
+                </a>
+              </div>
+            </div>
+          </article>
+
+          <article class="bc-card bc-judge" data-reveal>
+            <div class="bc-copy">
+              <h3>Screen with a judge before you pay for labels.</h3>
+              <p class="bc-p">A cheap automated judge sorts accepted traces into clean and flagged pools first. The exact guarantee still comes only from blinded human labels on the clean pool.</p>
+            </div>
+            <div class="bc-sub" role="img" aria-label="Useful judge: K=2,S=1 has 300 accepted, 217 clean and 83 flagged; K=2,S=2 has 400 accepted, 357 clean and 43 flagged; K=4,S=3 has 300 accepted, 248 clean and 52 flagged; K=4,S=4 has 400 accepted, 368 clean and 32 flagged. Clean pool 2.86% wrong, 79.2% kept at 400 labels.">
+              <div class="bcs-head"><span>judge screen · useful</span><em>1,190 clean · 210 flagged</em></div>
+              <ul class="bcs-rows">
+                <li>
+                  <span class="bcs-k">K=2,S=1</span>
+                  <span class="bcs-n">300 accepted · <b>217</b> clean · 83 flagged</span>
+                  <span class="bcs-mix" style="--clean:72.3%"><i></i></span>
+                  <em class="bcs-pct">72.3%</em>
+                </li>
+                <li>
+                  <span class="bcs-k">K=2,S=2</span>
+                  <span class="bcs-n">400 accepted · <b>357</b> clean · 43 flagged</span>
+                  <span class="bcs-mix" style="--clean:89.3%"><i></i></span>
+                  <em class="bcs-pct">89.3%</em>
+                </li>
+                <li>
+                  <span class="bcs-k">K=4,S=3</span>
+                  <span class="bcs-n">300 accepted · <b>248</b> clean · 52 flagged</span>
+                  <span class="bcs-mix" style="--clean:82.7%"><i></i></span>
+                  <em class="bcs-pct">82.7%</em>
+                </li>
+                <li>
+                  <span class="bcs-k">K=4,S=4</span>
+                  <span class="bcs-n">400 accepted · <b>368</b> clean · 32 flagged</span>
+                  <span class="bcs-mix" style="--clean:92%"><i></i></span>
+                  <em class="bcs-pct">92.0%</em>
+                </li>
+              </ul>
+              <p class="bcs-foot">clean pool <b>2.86%</b> wrong · <b>79.2%</b> kept at 400 labels</p>
+            </div>
+          </article>
+
+          <article class="bc-card bc-proof" data-reveal style="--d:80ms">
+            <div class="bc-copy">
+              <h3>Ship a proof pack, not a spreadsheet.</h3>
+              <p class="bc-p">One archive carries the certificate, the corpus, the labels, the keep list, and a SHA-256 manifest over every member. Anyone can verify it offline.</p>
+            </div>
+            <div class="bc-sub" role="img" aria-label="proof.assay archive contents: certificate.json (oneshot_cp, certified), corpus.csv (trace table), labels.csv (sha256 7face3), keep.csv (6,382 kept, 590 dropped), manifest.json (sha256 of every member). Command: assay verify proof.assay returns ok, recomputed offline.">
+              <div class="bcs-head"><span>proof.assay</span><em>assay.proof/v1</em></div>
+              <ul class="bcp-files">
+                <li><i class="bcp-ic is-cert"></i><b>certificate.json</b><span>oneshot_cp · certified</span></li>
+                <li><i class="bcp-ic"></i><b>corpus.csv</b><span>trace table</span></li>
+                <li><i class="bcp-ic"></i><b>labels.csv</b><span>sha256:7face3…</span></li>
+                <li><i class="bcp-ic"></i><b>keep.csv</b><span>6,382 kept · 590 dropped</span></li>
+                <li><i class="bcp-ic"></i><b>manifest.json</b><span>sha256 of every member</span></li>
+              </ul>
+              <p class="bcp-verify"><span>$</span> assay verify proof.assay <b>→ ok, recomputed offline</b></p>
+            </div>
+          </article>
+        </div>
+      </div>
+    </section>
+    <!-- 5 · BENCHMARKS -->
+    <section class="bench" id="benchmarks" aria-labelledby="bm-h">
+      <div class="fx-wrap">
+        <div class="bn" data-bn>
+          <aside class="bn-side">
+            <p class="kicker" data-reveal><i></i>Benchmarks</p>
+            <h2 class="bn-h" id="bm-h" data-reveal>Checked against itself, <em>in the open.</em></h2>
+            <p class="bn-sub" data-reveal style="--d:80ms">Four views of the same claim: an exact finite-population bound holds at its stated confidence, and a judge that is useful makes it keep more data. Every figure is regenerated by a script in the repository.</p>
+
+            <div class="bn-tabs" role="tablist" aria-label="Benchmarks and validation" aria-orientation="vertical" data-reveal style="--d:140ms">
+              <button class="bn-tab is-on" type="button" role="tab" id="bn-tab-oneshot" aria-selected="true" aria-controls="bn-panel-oneshot" tabindex="0" data-bn-tab="oneshot">
+                <span class="bn-tab-n">01</span>
+                <span class="bn-tab-b">
+                  <span class="bn-tab-t">One-shot, 400 labels</span>
+                  <span class="bn-tab-d">Same pool, one blind pass. Which strata can 400 labels certify under a 5% budget?</span>
+                </span>
+              </button>
+              <button class="bn-tab" type="button" role="tab" id="bn-tab-twostage" aria-selected="false" aria-controls="bn-panel-twostage" tabindex="-1" data-bn-tab="twostage">
+                <span class="bn-tab-n">02</span>
+                <span class="bn-tab-b">
+                  <span class="bn-tab-t">Two-stage, 750 labels</span>
+                  <span class="bn-tab-d">A 150-label pilot chooses what to keep. 600 fresh labels certify that choice.</span>
+                </span>
+              </button>
+              <button class="bn-tab" type="button" role="tab" id="bn-tab-validation" aria-selected="false" aria-controls="bn-panel-validation" tabindex="-1" data-bn-tab="validation">
+                <span class="bn-tab-n">03</span>
+                <span class="bn-tab-b">
+                  <span class="bn-tab-t">Validation, 3,000 replicates</span>
+                  <span class="bn-tab-d">Synthetic corpora with known wrong traces, audited 3,000 times per procedure.</span>
+                </span>
+              </button>
+              <button class="bn-tab" type="button" role="tab" id="bn-tab-judge" aria-selected="false" aria-controls="bn-panel-judge" tabindex="-1" data-bn-tab="judge">
+                <span class="bn-tab-n">04</span>
+                <span class="bn-tab-b">
+                  <span class="bn-tab-t">Judge screening, 1,000 replicates</span>
+                  <span class="bn-tab-d">Five judge profiles, 1,400 accepted traces, 400 human labels per audit.</span>
+                </span>
+              </button>
+            </div>
+          </aside>
+
+          <div class="bn-stage" data-reveal style="--d:120ms">
+            <div class="bn-panel is-on" role="tabpanel" id="bn-panel-oneshot" aria-labelledby="bn-tab-oneshot" data-bn-panel="oneshot">
+              <p class="bn-say">One shot. 400 labels. The clean stratum certifies; the noisy one does not.</p>
+              <div class="bn-chart">
+                <div class="bn-chart-head"><span class="bn-tt">Upper bound on wrong rate by stratum</span><span class="bn-tm">Budget 5.00% · confidence 90%</span></div>
+                <div class="bn-rows">
+                  <div class="bn-row" style="--v:37.97;--max:40;--i:0">
+                    <div class="bn-n"><span class="bn-nl">K=2,S=1</span><span class="bn-w">Dropped, 590 traces, 34 labels</span></div>
+                    <div class="bn-tr"><i class="bn-b"></i><span class="bn-mark" style="--at:0.125"><em>budget 5%</em></span></div>
+                    <b class="bn-v">37.97%</b>
+                  </div>
+                  <div class="bn-row is-us" style="--v:4.20;--max:40;--i:1">
+                    <div class="bn-n"><span class="bn-nl">K=2,S=2</span><span class="bn-w">Kept, 6,382 traces, 366 labels</span></div>
+                    <div class="bn-tr"><i class="bn-b"></i><span class="bn-mark" style="--at:0.125"></span></div>
+                    <b class="bn-v">4.20%</b>
+                  </div>
+                </div>
+              </div>
+              <div class="bn-foot">
+                <div class="bn-stats">
+                  <div class="bn-stat"><b>6,382</b><span>Kept (91.5% of accepted traces)</span></div>
+                  <div class="bn-stat"><b>2.59%</b><span>Point estimate (wrong rate)</span></div>
+                  <div class="bn-stat"><b>400</b><span>Labels (34 + 366 by stratum)</span></div>
+                  <div class="bn-stat"><b>4.20%</b><span>Exact upper bound on kept pool</span></div>
+                </div>
+                <p class="bn-note">Proxy-label demo. Labels compare the last boxed answer with the dataset reference and are treated as gold. They are not human labels and do not cover the non-numeric majority of OpenR1-Math-220k.</p>
+                <div class="bn-links"><a href="https://github.com/SRIVISHNU-SNS/assay/blob/main/examples/openr1/README.md" target="_blank" rel="noopener">OpenR1 demo<span aria-hidden="true">↗</span></a><a href="https://github.com/SRIVISHNU-SNS/assay/blob/main/examples/openr1/results/oneshot/certificate.json" target="_blank" rel="noopener">oneshot certificate.json<span aria-hidden="true">↗</span></a></div>
+              </div>
+            </div>
+
+            <div class="bn-panel" role="tabpanel" id="bn-panel-twostage" aria-labelledby="bn-tab-twostage" data-bn-panel="twostage" inert>
+              <p class="bn-say">Two-stage spends 150 labels to learn what to keep, then 600 fresh labels to certify it.</p>
+              <div class="bn-chart">
+                <div class="bn-chart-head"><span class="bn-tt">Upper bound on wrong rate by stratum</span><span class="bn-tm">Budget 5.00% · confidence 90%</span></div>
+                <div class="bn-rows">
+                  <div class="bn-row" style="--v:13.22;--max:15;--i:0">
+                    <div class="bn-n"><span class="bn-nl">K=2,S=1</span><span class="bn-w">Kept, 590 traces, 300 fresh labels</span></div>
+                    <div class="bn-tr"><i class="bn-b"></i><span class="bn-mark" style="--at:0.333333"><em>budget 5%</em></span></div>
+                    <b class="bn-v">13.22%</b>
+                  </div>
+                  <div class="bn-row is-us" style="--v:3.84;--max:15;--i:1">
+                    <div class="bn-n"><span class="bn-nl">K=2,S=2</span><span class="bn-w">Kept, 6,382 traces, 300 fresh labels</span></div>
+                    <div class="bn-tr"><i class="bn-b"></i><span class="bn-mark" style="--at:0.333333"></span></div>
+                    <b class="bn-v">3.84%</b>
+                  </div>
+                  <div class="bn-row is-us" style="--v:4.63;--max:15;--i:2">
+                    <div class="bn-n"><span class="bn-nl">Pooled</span><span class="bn-w">All 6,972 accepted traces, certified bound</span></div>
+                    <div class="bn-tr"><i class="bn-b"></i><span class="bn-mark" style="--at:0.333333"></span></div>
+                    <b class="bn-v">4.63%</b>
+                  </div>
+                </div>
+              </div>
+              <div class="bn-foot">
+                <div class="bn-stats">
+                  <div class="bn-stat"><b>6,972</b><span>Kept (100% of accepted traces)</span></div>
+                  <div class="bn-stat"><b>3.00%</b><span>Point estimate (wrong rate)</span></div>
+                  <div class="bn-stat"><b>750</b><span>Labels (150 pilot + 600 fresh)</span></div>
+                  <div class="bn-stat"><b>4.63%</b><span>Exact upper bound on kept pool</span></div>
+                </div>
+                <p class="bn-note">Pilot (150 labels, 75 per stratum): estimated 3.62% wrong, picked S ≥ 1 (both strata). Fresh audit (300 labels per stratum) certified the whole pool. Pooled bound: 4.63%.</p>
+                <div class="bn-links"><a href="https://github.com/SRIVISHNU-SNS/assay/blob/main/examples/openr1/README.md" target="_blank" rel="noopener">OpenR1 demo<span aria-hidden="true">↗</span></a><a href="https://github.com/SRIVISHNU-SNS/assay/blob/main/examples/openr1/results/twostage/certificate.json" target="_blank" rel="noopener">twostage certificate.json<span aria-hidden="true">↗</span></a></div>
+              </div>
+            </div>
+
+            <div class="bn-panel" role="tabpanel" id="bn-panel-validation" aria-labelledby="bn-tab-validation" data-bn-panel="validation" inert>
+              <p class="bn-say">Certified procedures kept the guarantee. The plugin rule (no bound) broke budget 22.1% of the time.</p>
+              <div class="bn-chart">
+                <div class="bn-chart-head"><span class="bn-tt">Budget-violation share across 3,000 replicates</span><span class="bn-tm">Replicates above budget</span></div>
+                <div class="bn-rows">
+                  <div class="bn-row is-us is-zero" style="--v:0;--max:25;--i:0">
+                    <div class="bn-n"><span class="bn-nl">One-shot certified</span><span class="bn-w">0 of 3,000 replicates</span></div>
+                    <div class="bn-tr"><i class="bn-b"></i><span class="bn-mark" style="--at:0.4"><em>delta 10%</em></span></div>
+                    <b class="bn-v">0.00%</b>
+                  </div>
+                  <div class="bn-row is-us is-zero" style="--v:0;--max:25;--i:1">
+                    <div class="bn-n"><span class="bn-nl">Two-stage certified</span><span class="bn-w">0 of 3,000 replicates, 27 bound violations</span></div>
+                    <div class="bn-tr"><i class="bn-b"></i><span class="bn-mark" style="--at:0.4"></span></div>
+                    <b class="bn-v">0.00%</b>
+                  </div>
+                  <div class="bn-row" style="--v:22.13;--max:25;--i:2">
+                    <div class="bn-n"><span class="bn-nl">Plugin, no bound</span><span class="bn-w">664 of 3,000 replicates above budget</span></div>
+                    <div class="bn-tr"><i class="bn-b"></i><span class="bn-mark" style="--at:0.4"></span></div>
+                    <b class="bn-v">22.13%</b>
+                  </div>
+                </div>
+              </div>
+              <div class="bn-foot">
+                <div class="bn-stats">
+                  <div class="bn-stat"><b>99.5%</b><span>Certified (one-shot, 800 labels)</span></div>
+                  <div class="bn-stat"><b>52.8%</b><span>Certified (two-stage, 750 labels)</span></div>
+                  <div class="bn-stat"><b>1.24%</b><span>Largest 95% UCL (bound violations)</span></div>
+                  <div class="bn-stat"><b>0.10%</b><span>Largest 95% UCL (budget violations)</span></div>
+                </div>
+                <p class="bn-note">When certified, mean bound was 5.55% vs true wrong rate 2.78% (one-shot) and 3.45% (two-stage). Bounds are conservative by design. Zero observed violations is a consistency check, not a proof.</p>
+                <div class="bn-links"><a href="https://github.com/SRIVISHNU-SNS/assay/blob/main/validation/results/RESULTS.md" target="_blank" rel="noopener">Validation report<span aria-hidden="true">↗</span></a><a href="https://github.com/SRIVISHNU-SNS/assay/blob/main/docs/methods.md#why-not-a-binomial-clopper-pearson-limit" target="_blank" rel="noopener">Why not a binomial limit<span aria-hidden="true">↗</span></a></div>
+              </div>
+            </div>
+
+            <div class="bn-panel" role="tabpanel" id="bn-panel-judge" aria-labelledby="bn-tab-judge" data-bn-panel="judge" inert>
+              <p class="bn-say">A useful judge lets 400 labels keep 79.2% of accepted traces from a clean pool that is 2.86% wrong.</p>
+              <div class="bn-chart">
+                <div class="bn-chart-head"><span class="bn-tt">Kept share of all accepted traces</span><span class="bn-tm">400 human labels unless noted</span></div>
+                <div class="bn-rows">
+                  <div class="bn-row is-us" style="--v:79.2;--max:100;--i:0">
+                    <div class="bn-n"><span class="bn-nl">Useful judge</span><span class="bn-w">400 labels · 100% certified</span></div>
+                    <div class="bn-tr"><i class="bn-b"></i></div>
+                    <b class="bn-v">79.2%</b>
+                  </div>
+                  <div class="bn-row is-us" style="--v:27.8;--max:100;--i:1">
+                    <div class="bn-n"><span class="bn-nl">Useful judge</span><span class="bn-w">200 labels · 100% certified</span></div>
+                    <div class="bn-tr"><i class="bn-b"></i></div>
+                    <b class="bn-v">27.8%</b>
+                  </div>
+                  <div class="bn-row" style="--v:26.6;--max:100;--i:2">
+                    <div class="bn-n"><span class="bn-nl">No judge</span><span class="bn-w">400 labels · 86.6% certified</span></div>
+                    <div class="bn-tr"><i class="bn-b"></i></div>
+                    <b class="bn-v">26.6%</b>
+                  </div>
+                  <div class="bn-row" style="--v:14.0;--max:100;--i:3">
+                    <div class="bn-n"><span class="bn-nl">Uninformative judge</span><span class="bn-w">400 labels · 54.6% certified</span></div>
+                    <div class="bn-tr"><i class="bn-b"></i></div>
+                    <b class="bn-v">14.0%</b>
+                  </div>
+                  <div class="bn-row" style="--v:4.1;--max:100;--i:4">
+                    <div class="bn-n"><span class="bn-nl">Adversarial judge</span><span class="bn-w">400 labels · 37.0% certified</span></div>
+                    <div class="bn-tr"><i class="bn-b"></i></div>
+                    <b class="bn-v">4.1%</b>
+                  </div>
+                </div>
+              </div>
+              <div class="bn-foot">
+                <div class="bn-stats">
+                  <div class="bn-stat"><b>100%</b><span>Certified (useful judge, 400 labels)</span></div>
+                  <div class="bn-stat"><b>86.6%</b><span>Certified (no judge, 400 labels)</span></div>
+                  <div class="bn-stat"><b>3.36%</b><span>Largest 95% UCL (bound violations)</span></div>
+                  <div class="bn-stat"><b>0.30%</b><span>Largest 95% UCL (budget violations)</span></div>
+                </div>
+                <p class="bn-note">Setup: 1,400 accepted traces in 4 strata, 7.00% budget at 90% confidence, 1,000 replicates per row. The certificate covers only the retained judge-clean pool. Flagged traces are dropped and outside the certificate.</p>
+                <div class="bn-links"><a href="https://github.com/SRIVISHNU-SNS/assay/blob/main/validation/results/JUDGE_RESULTS.md" target="_blank" rel="noopener">Judge study<span aria-hidden="true">↗</span></a><a href="https://github.com/SRIVISHNU-SNS/assay/blob/main/README.md#validation" target="_blank" rel="noopener">Validation overview<span aria-hidden="true">↗</span></a></div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+    <!-- 6 · TRY THE BOUND -->
+    <section class="row bound-sec" id="bound" aria-labelledby="bound-h">
+      <div class="fx-wrap">
+        <header class="sec-head" data-reveal>
+          <div class="sec-head-l">
+            <p class="kicker"><i></i>Try the bound</p>
+            <h2 class="sec-h" id="bound-h">Drag the audit. <em>Watch the bound move.</em></h2>
+          </div>
+          <p class="sec-sub">The same finite-population bound as the certificate, running live in your browser. Drag accepted traces, sample size, wrong labels, or the budget.</p>
+        </header>
+
+        <div class="bound" data-calc data-reveal>
+          <div class="bound-left">
+            <div class="bound-head">
+              <p class="bound-k">Audit design</p>
+              <p class="bound-case" data-calc-case>OpenR1 · K=2,S=2 · 400 labels</p>
+            </div>
+
+            <div class="bnd-drags">
+              <div class="bnd-drag" data-drag="k" data-min="10" data-max="10000" data-scale="log" data-step="1" role="slider" tabindex="0" aria-label="Accepted traces K" aria-valuemin="10" aria-valuemax="10000" aria-valuenow="6382">
+                <div class="bnd-drag-head">
+                  <span class="bnd-name">Accepted traces <em>K</em></span>
+                  <output class="bnd-out" data-drag-out>6,382</output>
+                </div>
+                <div class="bnd-rail" data-drag-rail>
+                  <span class="bnd-ticks" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>
+                  <span class="bnd-fill" data-drag-fill aria-hidden="true"></span>
+                  <span class="bnd-thumb" data-drag-thumb aria-hidden="true"><i></i></span>
+                </div>
+                <div class="bnd-scale" aria-hidden="true"><span>10</span><span>100</span><span>1,000</span><span>10,000</span></div>
+              </div>
+
+              <div class="bnd-drag" data-drag="n" data-min="1" data-max="2000" data-scale="log" data-step="1" role="slider" tabindex="0" aria-label="Labeled sample n" aria-valuemin="1" aria-valuemax="2000" aria-valuenow="366">
+                <div class="bnd-drag-head">
+                  <span class="bnd-name">Labeled sample <em>n</em></span>
+                  <output class="bnd-out" data-drag-out>366</output>
+                </div>
+                <div class="bnd-rail" data-drag-rail>
+                  <span class="bnd-ticks" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>
+                  <span class="bnd-fill" data-drag-fill aria-hidden="true"></span>
+                  <span class="bnd-thumb" data-drag-thumb aria-hidden="true"><i></i></span>
+                </div>
+                <div class="bnd-scale" aria-hidden="true"><span>1</span><span>10</span><span>100</span><span>2,000</span></div>
+              </div>
+
+              <div class="bnd-drag" data-drag="z" data-min="0" data-max="366" data-scale="linear" data-step="1" role="slider" tabindex="0" aria-label="Wrong labels z" aria-valuemin="0" aria-valuemax="366" aria-valuenow="9">
+                <div class="bnd-drag-head">
+                  <span class="bnd-name">Wrong labels <em>z</em></span>
+                  <output class="bnd-out" data-drag-out>9</output>
+                </div>
+                <div class="bnd-rail" data-drag-rail>
+                  <span class="bnd-ticks" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>
+                  <span class="bnd-fill" data-drag-fill aria-hidden="true"></span>
+                  <span class="bnd-thumb" data-drag-thumb aria-hidden="true"><i></i></span>
+                </div>
+                <div class="bnd-scale" aria-hidden="true"><span>0</span><span>wrong</span><span data-drag-max>366</span></div>
+              </div>
+
+              <div class="bnd-drag" data-drag="budget" data-min="0.5" data-max="25" data-scale="linear" data-step="0.1" role="slider" tabindex="0" aria-label="Budget percent" aria-valuemin="0.5" aria-valuemax="25" aria-valuenow="5">
+                <div class="bnd-drag-head">
+                  <span class="bnd-name">Budget <em>%</em></span>
+                  <output class="bnd-out" data-drag-out>5.0%</output>
+                </div>
+                <div class="bnd-rail" data-drag-rail>
+                  <span class="bnd-ticks" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>
+                  <span class="bnd-fill" data-drag-fill aria-hidden="true"></span>
+                  <span class="bnd-thumb" data-drag-thumb aria-hidden="true"><i></i></span>
+                </div>
+                <div class="bnd-scale" aria-hidden="true"><span>0.5</span><span>10</span><span>25</span></div>
+              </div>
+            </div>
+
+            <div class="bnd-row">
+              <span class="bnd-row-k">Tail α (per stratum)</span>
+              <div class="bnd-seg" role="group" aria-label="Tail alpha">
+                <button type="button" data-alpha="0.1" aria-pressed="false">0.10</button>
+                <button type="button" data-alpha="0.05" class="is-on" aria-pressed="true">0.05</button>
+                <button type="button" data-alpha="0.01" aria-pressed="false">0.01</button>
+              </div>
+            </div>
+
+            <div class="bnd-cases">
+              <p class="bnd-cases-k">Cases from the repo</p>
+              <div class="bnd-case-btns">
+                <button class="case-btn is-on" type="button" data-preset="or1-k2s2">OpenR1 K=2,S=2</button>
+                <button class="case-btn" type="button" data-preset="or1-k2s1">OpenR1 K=2,S=1</button>
+                <button class="case-btn" type="button" data-preset="whole">Whole stratum</button>
+                <button class="case-btn" type="button" data-preset="counterexample">Counterexample</button>
+                <button class="case-btn" type="button" data-preset="zero wrongs">Zero wrongs</button>
+                <button class="case-btn" type="button" data-preset="all wrong">All wrong audited</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="bound-right">
+            <div class="bound-right-head">
+              <p class="bound-k is-light">Upper bound on wrong rate</p>
+              <p class="bnd-verdict is-pass" data-calc-verdict>CERTIFIES</p>
+            </div>
+            <p class="bnd-big"><span id="bound-value">4.1993</span><sup>%</sup></p>
+            <p class="bnd-verdict-line" id="delta-status">4.20% ≤ 5.00% budget</p>
+
+            <div class="bnd-gauge" aria-hidden="true">
+              <div class="bnd-gauge-track">
+                <i class="bnd-gauge-fill" id="gauge-fill"></i>
+                <span class="bnd-gauge-budget" id="gauge-budget"><b>budget</b></span>
+              </div>
+              <div class="bnd-gauge-ends"><span>0%</span><span id="gauge-max">6%</span></div>
+            </div>
+
+            <dl class="bnd-facts">
+              <div><dt>Binomial Clopper-Pearson</dt><dd><span id="binom-value">—</span>%</dd></div>
+              <div><dt>Wrong labels in sample</dt><dd><span id="calc-wrong">9</span> / <span id="calc-sampled">366</span></dd></div>
+              <div><dt>Population</dt><dd><span id="calc-pop">6,382</span> traces</dd></div>
+              <div><dt>Bound method</dt><dd>hypergeometric · no replacement</dd></div>
+            </dl>
+
+            <p class="bnd-note" id="calc-note">OpenR1 demo, kept stratum. 400 labels total across 2 strata.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+    <!-- 7 · PRINCIPLES / HONEST LIMITS -->
+    <section class="voices" id="voices" aria-labelledby="voices-h">
+      <div class="fx-wrap">
+        <header class="sec-head" data-reveal>
+          <div class="sec-head-l">
+            <p class="kicker"><i></i>Honest limits</p>
+            <h2 class="sec-h" id="voices-h">Audit, certify, repeat. <em>Nothing hidden.</em></h2>
+          </div>
+          <p class="sec-sub">Every assay audit produces a verifiable certificate. No hidden state. No black-box scores. Here is what the math does — and does not — claim.</p>
+        </header>
+
+        <ol class="vt-grid">
+          <li class="vt-card" data-reveal>
+            <span class="vt-n">01</span>
+            <div class="vt-body">
+              <span class="vt-chip">Bounds stay conservative</span>
+              <p class="vt-q">The bounds are visibly conservative — by design.</p>
+              <p class="vt-d">In the 3,000-replicate validation, certified one-shot runs averaged a 5.55% bound against a 2.78% true wrong rate. That is the price of an exact finite-population guarantee with discrete counts.</p>
+            </div>
+          </li>
+          <li class="vt-card" data-reveal style="--d:80ms">
+            <span class="vt-n">02</span>
+            <div class="vt-body">
+              <span class="vt-chip">Verdict hidden</span>
+              <p class="vt-q">The judge’s error rate never enters this calculation.</p>
+              <p class="vt-d">Whatever traces the judge calls clean form a fixed finite pool before sampling. The hypergeometric bound is exact for the sample drawn from that pool, whatever the judge’s accuracy.</p>
+            </div>
+          </li>
+          <li class="vt-card" data-reveal>
+            <span class="vt-n">03</span>
+            <div class="vt-body">
+              <span class="vt-chip">No bound, no guarantee</span>
+              <p class="vt-q">Without a bound, the plugin rule broke budget 22.1% of the time.</p>
+              <p class="vt-d">Across 3,000 replicates, certified one-shot and two-stage procedures recorded zero budget violations. Zero observed violations is a consistency check, not a proof.</p>
+            </div>
+          </li>
+          <li class="vt-card" data-reveal style="--d:80ms">
+            <span class="vt-n">04</span>
+            <div class="vt-body">
+              <span class="vt-chip">Scope of the claim</span>
+              <p class="vt-q">The certificate says nothing about model quality after training.</p>
+              <p class="vt-d">It certifies one thing: the wrong rate of the kept trace pool, at the stated confidence, under the blinded audit design.</p>
+            </div>
+          </li>
+        </ol>
+      </div>
+    </section>
+
+    <!-- 8 · DEPLOYMENT -->
+    <section class="row deployment" id="deployment" aria-labelledby="dep-h">
+      <div class="fx-wrap">
+        <header class="sec-head" data-reveal>
+          <div class="sec-head-l">
+            <p class="kicker"><i></i>Deploy anywhere</p>
+            <h2 class="sec-h" id="dep-h">Your data, your bounds, <em>your machine.</em></h2>
+          </div>
+          <p class="sec-sub">Every critical piece is built in-house. Assay ships as static files that run on your laptop, in your VPC, or in your data center.</p>
+        </header>
+
+        <ol class="places" aria-label="Deployment places">
+          <li data-reveal>
+            <div class="place-art">
+              <img src="assets/art/deploy-laptop.svg" alt="" width="420" height="260" loading="lazy">
+              <span class="place-tag">127.0.0.1</span>
+            </div>
+            <h3 class="place-name">On your laptop</h3>
+            <p class="place-desc">Run Studio and the CLI locally. No service, no account, no network calls.</p>
+            <a class="fx-link" href="#start">Start locally<span class="ar" aria-hidden="true">↗</span></a>
+          </li>
+          <li data-reveal style="--d:80ms">
+            <div class="place-art">
+              <img src="assets/art/deploy-vpc.svg" alt="" width="420" height="260" loading="lazy">
+              <span class="place-tag">private VPC</span>
+            </div>
+            <h3 class="place-name">In your VPC</h3>
+            <p class="place-desc">Keep trace tables and labels inside your private network. Same files, same certificate.</p>
+            <a class="fx-link" href="https://github.com/SRIVISHNU-SNS/assay/blob/main/docs/audit-guide.md" target="_blank" rel="noopener">Read the audit guide<span class="ar" aria-hidden="true">↗</span></a>
+          </li>
+          <li data-reveal style="--d:160ms">
+            <div class="place-art">
+              <img src="assets/art/deploy-datacenter.svg" alt="" width="420" height="260" loading="lazy">
+              <span class="place-tag">air-gapped / on-prem</span>
+            </div>
+            <h3 class="place-name">In your data center</h3>
+            <p class="place-desc">Ship the proof pack across an air gap. Verification recomputes from the files alone.</p>
+            <a class="fx-link" href="https://github.com/SRIVISHNU-SNS/assay/blob/main/docs/certificate-format.md" target="_blank" rel="noopener">Inspect the proof format<span class="ar" aria-hidden="true">↗</span></a>
+          </li>
+        </ol>
+      </div>
+    </section>
+    <!-- 9 · SECURITY STRIP -->
+    <section class="sec-band" aria-label="Security and posture">
+      <div class="fx-wrap">
+        <div class="sec-grid" data-reveal>
+          <div class="sec-lead">
+            <span class="sec-mark" aria-hidden="true">
+              <svg viewBox="0 0 64 64" width="26" height="26"><path d="M25 8H14V56H25" fill="none" stroke="currentColor" stroke-width="7.5" stroke-linejoin="miter"/><path d="M39 8H50V56H39" fill="none" stroke="currentColor" stroke-width="7.5" stroke-linejoin="miter"/><circle cx="32" cy="39" r="7.2" fill="currentColor"/></svg>
+            </span>
+            <p class="sec-line">Runs entirely offline. <em>No hosted service. No SOC 2 report.</em></p>
+          </div>
+          <dl class="sec-facts">
+            <div><dt>Local</dt><dd>127.0.0.1 only.</dd></div>
+            <div><dt>Offline</dt><dd>Zero network calls or telemetry.</dd></div>
+            <div><dt>License</dt><dd>Apache-2.0 · version 0.1.0 alpha.</dd></div>
+            <div><dt>Links</dt><dd><a href="https://github.com/SRIVISHNU-SNS/assay/blob/main/LICENSE" target="_blank" rel="noopener">License<span aria-hidden="true">↗</span></a> <a href="https://github.com/SRIVISHNU-SNS/assay/blob/main/README.md#validation" target="_blank" rel="noopener">Validation overview<span aria-hidden="true">↗</span></a></dd></div>
+          </dl>
+        </div>
+      </div>
+    </section>
+    <!-- 10 · WRITING -->
+    <section class="row writing" id="writing" aria-labelledby="writing-h">
+      <div class="fx-wrap">
+        <header class="sec-head" data-reveal>
+          <div class="sec-head-l">
+            <p class="kicker"><i></i>Writing</p>
+            <h2 class="sec-h" id="writing-h">Methods, validation, and <em>demos</em>.</h2>
+          </div>
+          <p class="sec-sub">Engineering notes, validation results, and OpenR1 demo figures from this repository.</p>
+        </header>
+
+        <ol class="wc-grid">
+          <li data-reveal>
+            <a href="https://github.com/SRIVISHNU-SNS/assay/blob/main/docs/methods.md" target="_blank" rel="noopener" aria-label="Methods">
+              <span class="wc-pic" aria-hidden="true">
+                <span class="wct wct-methods">
+                  <span class="wct-top"><span>Methods</span><em>hypergeometric</em></span>
+                  <svg class="wct-curve" viewBox="0 0 520 300" preserveAspectRatio="none">
+                    <path d="M0 260H520" stroke="currentColor" stroke-opacity=".32" stroke-width="1.5"/>
+                    <path d="M24 0V260" stroke="currentColor" stroke-opacity=".32" stroke-width="1.5"/>
+                    <path d="M0 218H520" stroke="currentColor" stroke-width="1.5" stroke-dasharray="6 6" stroke-opacity=".65"/>
+                    <path d="M0 250C110 242 170 205 238 162C306 119 376 86 520 72V260H0Z" fill="currentColor" fill-opacity=".12"/>
+                    <path d="M0 250C110 242 170 205 238 162C306 119 376 86 520 72" fill="none" stroke="currentColor" stroke-width="3"/>
+                    <rect x="238" y="153" width="18" height="18" fill="currentColor"/>
+                    <rect x="404" y="82" width="18" height="18" fill="currentColor"/>
+                  </svg>
+                  <span class="wct-metrics wct-metrics-m"><b>4.20%</b><span>exact bound</span><em>budget 5.00%</em></span>
+                </span>
+              </span>
+              <span class="wc-info">
+                <span class="wc-k">Methods</span>
+                <h3><span>Methods</span><i aria-hidden="true">↗</i></h3>
+                <p>Finite-population upper bound (hypergeometric), blinded design, exact certificate schema, judge screening protocol.</p>
+              </span>
+            </a>
+          </li>
+          <li data-reveal style="--d:80ms">
+            <a href="https://github.com/SRIVISHNU-SNS/assay/blob/main/validation/results/RESULTS.md" target="_blank" rel="noopener" aria-label="Validation Report">
+              <span class="wc-pic" aria-hidden="true">
+                <span class="wct wct-valid">
+                  <span class="wct-top"><span>Validation report</span><em>3,000 replicates</em></span>
+                  <span class="wct-hero"><b>0.00<sup>%</sup></b><em>budget violations under certified one-shot and two-stage</em></span>
+                  <span class="wct-strip">
+                    <span class="wct-strip-track"><i></i></span>
+                    <span class="wct-strip-lab"><em>22.13% plugin rule, no bound</em><b>664 / 3,000</b></span>
+                  </span>
+                </span>
+              </span>
+              <span class="wc-info">
+                <span class="wc-k">Validation report</span>
+                <h3><span>Validation Report</span><i aria-hidden="true">↗</i></h3>
+                <p>One-shot certified 0.00% (6,382/3,000 replicates); two-stage certified 0.00% (750 labels); plugin 22.13% bound-violation rate.</p>
+              </span>
+            </a>
+          </li>
+          <li data-reveal style="--d:160ms">
+            <a href="https://github.com/SRIVISHNU-SNS/assay/tree/main/examples/openr1" target="_blank" rel="noopener" aria-label="OpenR1 Demo">
+              <span class="wc-pic" aria-hidden="true">
+                <span class="wct wct-openr1">
+                  <span class="wct-top"><span>OpenR1 demo</span><em>proxy boxed-answer labels</em></span>
+                  <span class="wct-pair">
+                    <span class="wct-p is-keep"><em>K=2,S=2 · kept</em><b>4.20%</b><span class="wct-pbar"><i></i></span></span>
+                    <span class="wct-p is-drop"><em>K=2,S=1 · dropped</em><b>37.97%</b></span>
+                  </span>
+                  <span class="wct-foot"><span>6,382 traces kept</span><em>budget 5.00%</em></span>
+                </span>
+              </span>
+              <span class="wc-info">
+                <span class="wc-k">OpenR1 demo</span>
+                <h3><span>OpenR1 Demo</span><i aria-hidden="true">↗</i></h3>
+                <p>K=2,S=2: 6,382 traces, upper bound 4.20% against 5.00% budget. K=2,S=1: 590 traces, bound 37.97%. Proxy-boxed-answer labels; not human labels.</p>
+              </span>
+            </a>
+          </li>
+        </ol>
+      </div>
+    </section>
+    <!-- 11 · START -->
+    <section class="start" id="start" aria-labelledby="start-h">
+      <div class="fx-wrap">
+        <div class="start-in" data-reveal>
+          <p class="kicker"><i></i>Start an audit</p>
+          <h2 class="start-h" id="start-h">One workflow. <em>One certificate.</em></h2>
+          <p class="start-sub">Paste the setup prompt into your coding agent, or follow the audit guide manually. Assay runs locally, writes plain files, and produces a certificate anyone can recompute.</p>
+          <div class="start-actions">
+            <a href="https://github.com/SRIVISHNU-SNS/assay/blob/main/docs/audit-guide.md" class="btn btn-primary is-lg" target="_blank" rel="noopener">Read the audit guide<span class="btn-arrow" aria-hidden="true">↗</span></a>
+            <a href="https://github.com/SRIVISHNU-SNS/assay" class="btn btn-secondary is-lg" target="_blank" rel="noopener">View on GitHub<span class="btn-arrow" aria-hidden="true">↗</span></a>
+          </div>
+
+          <div class="start-prompt">
+            <div class="start-prompt-head">
+              <span class="start-prompt-k">Setup prompt</span>
+              <span class="start-prompt-t">Give this to your coding agent. It reads the audit guide and wires Assay into your project.</span>
+            </div>
+            <div class="prompt-box">
+              <pre class="prompt-code" id="setup-prompt-text">Set up Assay in this project. Read https://github.com/SRIVISHNU-SNS/assay/blob/main/docs/audit-guide.md and follow it.</pre>
+              <button class="btn btn-primary prompt-copy-btn" type="button" data-copy-target="#setup-prompt-text">
+                <span class="prompt-copy-label">Copy prompt</span>
+              </button>
+            </div>
+          </div>
+
+          <ul class="start-facts">
+            <li><span>Input</span><b>trace table (Parquet/CSV/TSV/JSONL/JSON)</b></li>
+            <li><span>Output</span><b>certificate.json + proof.assay + keep.csv</b></li>
+            <li><span>Guarantee</span><b>exact finite-population upper bound</b></li>
+          </ul>
+          <p class="start-note">Runs on <span class="sec-key">127.0.0.1</span> · no network calls · Apache-2.0</p>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- FOOTER -->
+  <footer class="foot" aria-label="Footer">
+    <div class="foot-band">
+      <div class="fx-wrap">
+        <p class="foot-kicker"><i></i>Assay</p>
+        <h2 class="foot-h">Trustworthy models require <em>assay</em>.</h2>
+        <div class="foot-cta-row">
+          <p class="foot-dek">A small blinded audit, an exact finite-population bound, and a certificate anyone can recompute.</p>
+          <div class="foot-actions">
+            <a href="https://github.com/SRIVISHNU-SNS/assay/blob/main/docs/audit-guide.md" class="btn btn-primary is-reverse is-lg" target="_blank" rel="noopener">Read the audit guide<span class="btn-arrow" aria-hidden="true">↗</span></a>
+            <a href="https://github.com/SRIVISHNU-SNS/assay" class="btn btn-secondary is-lg" target="_blank" rel="noopener">Star on GitHub<span class="btn-arrow" aria-hidden="true">↗</span></a>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="foot-in">
+      <div class="fx-wrap">
+        <div class="foot-grid">
+          <div class="foot-brand">
+            <a class="foot-logo" href="#top" aria-label="assay, home">
+              <span class="logo-static">[•] assay</span>
+            </a>
+            <p class="foot-line">Finite-population bounds for machine-verified training data. Offline. No telemetry.</p>
+          </div>
+          <nav class="foot-group" aria-label="Products">
+            <span class="foot-head">Products</span>
+            <ul class="foot-links">
+              <li><a href="https://github.com/SRIVISHNU-SNS/assay/blob/main/docs/methods.md" target="_blank" rel="noopener">Methods</a></li>
+              <li><a href="https://github.com/SRIVISHNU-SNS/assay/blob/main/validation/results/RESULTS.md" target="_blank" rel="noopener">Validation</a></li>
+              <li><a href="#benchmarks">Benchmarks</a></li>
+            </ul>
+          </nav>
+          <nav class="foot-group" aria-label="Tools">
+            <span class="foot-head">Tools</span>
+            <ul class="foot-links">
+              <li><a href="#bound">Calculator</a></li>
+              <li><a href="#voices">Evidence</a></li>
+              <li><a href="https://github.com/SRIVISHNU-SNS/assay" target="_blank" rel="noopener">GitHub</a></li>
+            </ul>
+          </nav>
+          <nav class="foot-group" aria-label="Legal">
+            <span class="foot-head">Legal</span>
+            <ul class="foot-links">
+              <li><a href="https://github.com/SRIVISHNU-SNS/assay/blob/main/LICENSE" target="_blank" rel="noopener">Apache-2.0 License</a></li>
+              <li><a href="#deployment">Deployment</a></li>
+              <li><a href="https://github.com/SRIVISHNU-SNS/assay/blob/main/docs/audit-guide.md" target="_blank" rel="noopener">Audit guide</a></li>
+            </ul>
+          </nav>
+        </div>
+        <div class="foot-legal">
+          <span class="foot-copy">© 2026 assay · Apache-2.0 · offline only · no SOC 2</span>
+          <ul class="foot-policies">
+            <li><a href="https://github.com/SRIVISHNU-SNS/assay/blob/main/LICENSE" target="_blank" rel="noopener">License</a></li>
+            <li><a href="https://github.com/SRIVISHNU-SNS/assay" target="_blank" rel="noopener">GitHub</a></li>
+          </ul>
+        </div>
+      </div>
+    </div>
+  </footer>
+</body>
+</html>
