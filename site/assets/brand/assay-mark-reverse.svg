@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="Assay mark">
+  <title>Assay mark</title>
+  <path d="M25.0 8.0H14.0V56.0H25.0" fill="none" stroke="#FFF6F3" stroke-width="7.5" stroke-linejoin="miter"/>
+  <path d="M39.0 8.0H50.0V56.0H39.0" fill="none" stroke="#FFF6F3" stroke-width="7.5" stroke-linejoin="miter"/>
+  <circle cx="32" cy="39.0" r="7.2" fill="#FFF6F3"/>
+</svg>
