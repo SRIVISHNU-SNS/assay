@@ -37,14 +37,15 @@ Assay is 0.1.0 (alpha). The API and the certificate schema may change before 1.0
 - **Label ingestion.** One or two raters, optional adjudication, a stated policy for `UNCERTAIN`, raw agreement and Cohen's kappa, and resolution of blind ids back to real trace ids.
 - **Seeded rater checks.** Plant items with known gold labels into the blinded sheet (`assay design --seed-items`), shuffled with the audit sample under the same blind ids. `assay ingest` reports each rater's accuracy with a 95% interval, miss rate and false-alarm rate with upper limits, and advisory warnings when the check is too small or accuracy is weak. Seeds never enter the resolved labels or a certificate.
 - **Judge screening with an exact guarantee.** A cheap automatic judge (a model call, heuristic, or string check) can label every accepted trace clean, wrong, or uncertain before the human audit (`--judge-labels`). Raters sample only the judge-clean traces, and the same exact bound covers the retained judge-clean pool without assuming anything about the judge's accuracy. A useful judge lets the same label budget keep far more of the corpus; an uninformative or adversarial judge reduces what is kept or leaves a dirtier pool for the audit to catch. Flagged traces are dropped and stay outside the certificate.
+- **Label-error recheck for one-shot certificates.** A small independent recheck sample of the audited traces can bound how many audit labels were wrong. `assay recheck` draws a fresh blinded SRSWOR sample within each stratum from the audited traces; `assay certify --recheck-labels ...` widens the per-stratum wrong counts by an exact hypergeometric upper bound on mislabeled audit labels and splits `delta` between audit-sampling and label-error bounds. Under the assumptions that the recheck labels are gold and the recheck sample is independent, the same `1 - delta` guarantee holds even if rater or auditor labels contain errors. The cost is wider bounds and some loss of certification power when labels are already clean.
 - **Exact finite-population bounds.** `hypergeom_upper` inverts the hypergeometric law of a sample drawn without replacement, so there is no large-stratum or normal approximation. Simultaneous coverage across strata uses Bonferroni or Sidak. A binomial Clopper-Pearson limit is not used, because it is not always conservative under sampling without replacement; `docs/methods.md` has the counterexample.
 - **Certified procedures.**
   - *One-shot* (`assay certify --method certified`): one audit, a simultaneous exact bound for every stratum, and the largest threshold or ranked candidate set whose weighted bound fits the budget.
   - *Two-stage* (`--method twostage`): a cheap pilot audit picks the retained strata by point estimate, then a fresh disjoint certification audit bounds the unseen remainder of those strata. The bound is conditional on the pilot and uses a union bound over the strata the pilot kept.
   - *Sequential* (`--method sequential`, method `sequential_cp`): pre-register `K` looks with `assay design --looks K`. Within each stratum the sampled labels are split into nested batches and carried in the private key's `look` column. Each look spends `delta / K` and uses simultaneous exact bounds over strata; a union bound over looks and strata gives the same `1 - delta` guarantee. The procedure stops at the first look whose chosen set fits the budget and reports that stopping look in the certificate.
   - A `plugin` method is available for exploratory looks. It uses point estimates, claims no guarantee, and says so in every output.
-- **Certificates that can be checked.** `certificate.json`, `certificate.md`, `keep.csv`, and `labels.csv` (demo). `assay verify` and `verify_certificate` recompute the whole certificate from the corpus, the labels, the optional pilot labels, the optional judge labels, and the keep list, and report every mismatch.
-- **Portable proof packs.** `assay certify` also writes `proof.assay`, a single-file proof pack (schema `assay.proof/v1`) containing the certificate, its markdown summary, a minimal canonical corpus, the labels, optional pilot or judge labels, the keep list, and a manifest with the size and SHA-256 of every member. `assay verify proof.assay` checks the manifest and recomputes the certificate offline with no separate corpus or labels files.
+- **Certificates that can be checked.** `certificate.json`, `certificate.md`, `keep.csv`, and `labels.csv` (demo). `assay verify` and `verify_certificate` recompute the whole certificate from the corpus, the labels, the optional pilot labels, the optional judge labels, the optional recheck labels, and the keep list, and report every mismatch.
+- **Portable proof packs.** `assay certify` also writes `proof.assay`, a single-file proof pack (schema `assay.proof/v1`) containing the certificate, its markdown summary, a minimal canonical corpus, the labels, optional pilot, judge, or recheck labels, the keep list, and a manifest with the size and SHA-256 of every member. `assay verify proof.assay` checks the manifest and recomputes the certificate offline with no separate corpus or labels files.
 - **Audit size planning.** `assay plan` simulates one-shot and two-stage audits under assumed stratum risks to estimate the label budget needed for a target chance of certifying and keeping enough of the pool.
 - **Corpus reporting.** Strata, trace-weighted versus prompt-balanced views, a model-based sensitivity table that needs no labels, and audit tables once labels exist.
 - **OpenR1-Math-220k adapter** (`assay convert --format openr1`) and an end to end demo on a slice of shard 0.
@@ -135,7 +136,24 @@ assay certify corpus.parquet --labels audit/sequential/labels.csv \
 
 The sequential procedure spends `delta / 3` per look, uses simultaneous exact bounds over strata within each look, and stops at the first look whose chosen set meets the budget. The certificate records the stopping look and the history of looks; labels in later looks are not used once it stops.
 
-The CLI reference is `assay <command> --help` for `report`, `design`, `ingest`, `certify`, `verify`, `plan`, `studio`, and `convert`.
+To protect a one-shot certificate against wrong audit labels, draw a fresh recheck sample of the audited traces, relabel it with the same blinded tools, and pass the resolved recheck labels at certify and verify time:
+
+```
+assay recheck --design audit/main --labels audit/main/labels.csv \
+    --n 100 --allocation proportional --seed 2030 --out audit/recheck
+#    ... label audit/recheck with a rater and ingest it to audit/recheck/labels.csv ...
+assay certify corpus.parquet --labels audit/main/labels.csv \
+    --recheck-labels audit/recheck/labels.csv --recheck-share 0.5 \
+    --method certified --rule threshold --budget 0.05 --delta 0.10 \
+    --out results/oneshot
+assay verify results/oneshot/certificate.json corpus.parquet \
+    --labels audit/main/labels.csv --recheck-labels audit/recheck/labels.csv \
+    --keep results/oneshot/keep.csv
+```
+
+The recheck spends `recheck_share` of `delta` on an exact upper bound on mislabeled audit labels in each stratum, adjusts each stratum's wrong count upward by that bound, and spends the rest of `delta` on the audit-sampling bound, combined by a union bound. Strata with no recheck labels get upper bound `1.0` and a warning. Recheck is supported only for the one-shot certified method and works with judge screening as well. `docs/audit-guide.md` covers the workflow and what voids the guarantee.
+
+The CLI reference is `assay <command> --help` for `report`, `design`, `recheck`, `ingest`, `certify`, `verify`, `plan`, `studio`, and `convert`.
 
 If an automatic judge has labeled every accepted trace, add `--judge-labels judge.csv` to `report`, `plan`, `design`, `certify`, and `verify`. The file has `trace_id` and `judge_label` (or `label`) columns: `1` means clean and is a candidate for retention, `0` or `UNCERTAIN` flags the trace and drops it.
 
@@ -238,7 +256,7 @@ From the one-shot demo in `examples/openr1/results/oneshot/certificate.md`:
 >
 > With probability at least 0.90, at most 4.20% of the retained traces are wrong (the budget was 5.00%). The guarantee covers the pool actually kept from this corpus. It rests on two assumptions: the audit labels are correct gold labels, and they were collected on a probability sample of each stratum (as `assay design` draws) independently of the verifier's verdict.
 
-The JSON record carries the same numbers plus per-stratum counts, bounds, the labels digest, and the keep digest. Sequential certificates use method `sequential_cp` and add a `sequential` block with `n_looks`, `alpha_per_look`, `stopping_look`, and a per-look history; `certificate.md` shows a "Sequential looks" table. A judge-screened certificate adds an optional `screening` block with the judge labels digest and clean and flagged counts; its stratum rows add `n_accepted` and `n_flagged`, and its guarantee names the retained judge-clean pool. Unscreened one-shot and two-stage certificates keep exactly the same shape as before. `docs/certificate-format.md` describes every field, the proof pack contents, and what `assay verify` checks.
+The JSON record carries the same numbers plus per-stratum counts, bounds, the labels digest, and the keep digest. Sequential certificates use method `sequential_cp` and add a `sequential` block with `n_looks`, `alpha_per_look`, `stopping_look`, and a per-look history; `certificate.md` shows a "Sequential looks" table. A judge-screened certificate adds an optional `screening` block with the judge labels digest and clean and flagged counts; its stratum rows add `n_accepted` and `n_flagged`, and its guarantee names the retained judge-clean pool. A rechecked one-shot certificate adds a `recheck` block with the recheck labels digest, mismatch count, delta split, and per-stratum label-error bounds; its stratum rows add `n_rechecked`, `n_mismatches`, `max_mislabels`, `n_wrong_adjusted`, `alpha_recheck`, and `upper_bound_before`, and `parameters.recheck_share` records the delta split. `docs/certificate-format.md` describes every field, the proof pack contents, and what `assay verify` checks.
 
 ## Example on OpenR1-Math-220k
 
@@ -280,13 +298,24 @@ The plugin comparator, run on the same 800-label audits with no guarantee, selec
 
 Across all five certified procedures the largest 95% upper confidence limit on the bound-violation rate is 3.36% and on the budget-violation rate is 0.30%, both below `delta = 10%`. The judge's accuracy never enters the bound: for a fixed judge screen the judge-clean traces in each stratum are a fixed finite pool before sampling, so the hypergeometric argument is exact whatever the judge's error rate. A useful judge lowers the clean pool's wrong rate enough that the same 400 labels keep more of the corpus, and 200 labels still certify every replicate. The uninformative judge shrinks the retained pool without making it cleaner; the adversarial judge leaves a pool dirtier than the accepted corpus, so certification is harder and retentions are smaller. Those are costs of a bad judge, not failures of the guarantee.
 
-Both populations are synthetic, only one configuration is simulated in each, and the guarantees come from the proof in `docs/methods.md`; the simulations support the claims and show the cost of exactness. Full output and limitations are in `validation/results/RESULTS.md` and `validation/results/JUDGE_RESULTS.md`.
+`validation/recheck.py` checks the label-error protection. It builds a fixed three-stratum population with known gold labels, draws 500 replicates of a 180-label stratified audit plus, in the recheck arm, a fresh 90-label within-stratum recheck at `share = 0.5`, a 20% budget, and `delta = 0.10`. In the `label_errors` setting the audit mislabels 10%, 4%, and 7% of traces in the three strata, so the plain audit can be fooled; in the `gold_labels` setting every audit label is true gold. A violation is a certified result whose reported upper bound is below the true wrong rate of its retained pool.
+
+| Setting | Method | Certified | Bound violations | Mean bound |
+|---|---|---:|---:|---:|
+| `label_errors` | Plain audit (assumes gold labels) | 500 / 500 (100.0%) | 101 (20.20%) | 8.70% |
+| `label_errors` | Audit + recheck | 45 / 500 (9.0%) | 0 (0.00%) | 18.45% |
+| `gold_labels` | Plain audit (assumes gold labels) | 500 / 500 (100.0%) | 1 (0.20%) | 13.37% |
+| `gold_labels` | Audit + recheck | 295 / 500 (59.0%) | 0 (0.00%) | 18.77% |
+
+With noisy audit labels the plain audit violates its claimed bound in about a fifth of replicates; the recheck restores coverage at the cost of much wider bounds and far fewer certified runs. When labels are already gold the recheck still lowers certification from 100% to 59% because `delta` is split: it is insurance against label error, not a free improvement. The simulation assumes the recheck sample is independent and the recheck labels are gold.
+
+All three populations are synthetic, only one configuration is simulated in each, and the guarantees come from the proof in `docs/methods.md`; the simulations support the claims and show the cost of exactness. Full output and limitations are in `validation/results/RESULTS.md`, `validation/results/JUDGE_RESULTS.md`, and `validation/results/RECHECK_RESULTS.md`.
 
 ## What the guarantee assumes
 
 The bounds are exact given the design, and the documentation is explicit about what voids them (see `docs/methods.md`):
 
-- **The audit labels must be correct.** Assay does not model rater error. Two raters with adjudication, a reported kappa, and seeded check items reduce the risk and can flag a rater who is getting items wrong; they do not remove the risk.
+- **The audit labels must be correct unless a recheck bounds label error.** Two raters with adjudication, a reported kappa, and seeded check items reduce the risk and can flag a rater who is getting items wrong; they do not remove the risk. The one-shot recheck bounds how many audit labels could be wrong, but it assumes the recheck sample is a fresh independent SRSWOR within each audited stratum and the recheck labels are themselves gold.
 - **In a screened audit, the judge labels must be fixed before sampling.** Assay does not assume the judge is accurate: the bound covers whatever judge-clean pool the labels define, and a bad judge costs retained data or leaves a dirtier pool for the audit to catch. But changing the judge or its threshold after seeing audit labels and reusing the same audit breaks the guarantee, and the certificate says nothing about the wrong rate of flagged traces. The judge labels digest binds the screen and catches a swapped file.
 - **The sample must follow the design.** Stratified simple random sampling without replacement, independent across strata, with sample sizes fixed before labels are seen. Dropping sampled items based on their content breaks the guarantee. `UNCERTAIN` defaults to wrong for that reason.
 - **In a sequential audit, the looks must be pre-registered.** Decide `K` and draw the design with `looks=K` before any labels are seen. Do not add looks, change the look assignments, or report a later look when an earlier look already certified; `run_sequential` stops at the first certifying look and records it. The look digest catches a changed assignment.
@@ -300,12 +329,13 @@ The bounds are exact given the design, and the documentation is explicit about w
 
 | Document | Contents |
 |---|---|
-| `docs/methods.md` | Setting, exact hypergeometric bound and proof, binomial counterexample, simultaneous bounds, one-shot, two-stage, and sequential rules and proofs, judge screening and its proof, plugin selection, assumptions, seed-based rater checks, planner, validation. |
-| `docs/audit-guide.md` | Step by step CLI guide to running an audit, from trace table to verified certificate, with Studio, the offline rater app, rater rules, seeded checks, judge screening, sequential looks, proof packs, and ingestion rules. |
-| `docs/certificate-format.md` | Certificate JSON schema, sequential block, digests, optional judge screening block, method identifiers, proof pack format, and what `assay verify` checks. |
+| `docs/methods.md` | Setting, exact hypergeometric bound and proof, binomial counterexample, simultaneous bounds, one-shot, two-stage, and sequential rules and proofs, judge screening and its proof, label-error recheck and its proof, plugin selection, assumptions, seed-based rater checks, planner, validation. |
+| `docs/audit-guide.md` | Step by step CLI guide to running an audit, from trace table to verified certificate, with Studio, the offline rater app, rater rules, seeded checks, judge screening, sequential looks, label-error recheck, proof packs, and ingestion rules. |
+| `docs/certificate-format.md` | Certificate JSON schema, sequential block, digests, optional judge screening and recheck blocks, method identifiers, proof pack format, and what `assay verify` checks. |
 | `examples/openr1/README.md` | The OpenR1-Math-220k demo, its numbers, proxy label caveat, and provenance. |
 | `validation/results/RESULTS.md` | Generated validation report for the certified rules, with setup, results, and limitations. |
 | `validation/results/JUDGE_RESULTS.md` | Generated validation report for judge screening under imperfect judges. |
+| `validation/results/RECHECK_RESULTS.md` | Validation report for label-error protection under noisy and gold audit labels. |
 | `assets/brand/README.md` | Brand: the bracket-dot mark, serif wordmark, palette, typography, asset list, and usage rules. |
 | `CHANGELOG.md` | Release notes. |
 
@@ -327,9 +357,10 @@ pytest
 ruff check assay tests examples validation
 python validation/coverage.py --reps 300   # quick validation run
 python validation/judge.py --reps 300      # quick judge-screening validation run
+python validation/recheck.py --reps 100    # quick label-error recheck validation run
 ```
 
-The test suite covers the statistics (including a brute-force coverage check and the binomial counterexample), corpus handling and auto column detection, design and ingestion, the offline rater app, judge screening, one-shot, two-stage, and sequential certification, proof packs, verification, Studio, planning, reporting, adapters, and the CLI. Contributions are welcome; see `CONTRIBUTING.md`. Security issues: see `SECURITY.md`.
+The test suite covers the statistics (including a brute-force coverage check and the binomial counterexample), corpus handling and auto column detection, design and ingestion, the offline rater app, judge screening, one-shot, two-stage, and sequential certification, label-error recheck, proof packs, verification, Studio, planning, reporting, adapters, and the CLI. Contributions are welcome; see `CONTRIBUTING.md`. Security issues: see `SECURITY.md`.
 
 ## Citation and license
 

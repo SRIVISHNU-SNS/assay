@@ -9,11 +9,12 @@
 
 This document states what Assay's certified rules assume, what they
 guarantee, and how the guarantee is proved. The implementation in
-`assay/stats.py`, `assay/certify.py`, and `assay/certificate.py` follows the
-definitions here. The test suite checks the small cases,
-`validation/coverage.py` runs the full procedure on a simulated finite
-population with known gold labels, and `validation/judge.py` runs the
-screened procedure under fixed imperfect judges.
+`assay/stats.py`, `assay/certify.py`, `assay/recheck.py`, and
+`assay/certificate.py` follows the definitions here. The test suite checks the
+small cases, `validation/coverage.py` runs the full procedure on a simulated
+finite population with known gold labels, `validation/judge.py` runs the
+screened procedure under fixed imperfect judges, and `validation/recheck.py`
+checks the label-error protection under noisy and gold audit labels.
 
 ## Setting
 
@@ -176,6 +177,84 @@ The reported *estimated* wrong rate uses Jeffreys-smoothed stratum estimates
 the plugin rule). It is a descriptive number for readers and is not used in
 the guarantee. The estimate and the upper bound can differ substantially when
 samples are small.
+
+## Label-error recheck
+
+The one-shot bound above assumes the audit labels are gold. If an auditor or
+rater mislabels some traces, the observed wrong count `x_s` can understate the
+truth and the bound can be too optimistic. `assay recheck` and the optional
+`recheck_labels=` argument to `run_oneshot` (or `--recheck-labels` on
+`assay certify`) buy protection against that failure mode without relabeling
+the whole audit. It is available only for the one-shot certified method
+(`oneshot_cp`); two-stage, sequential, and plugin runs reject recheck labels.
+
+Take an audited stratum `s` with `n_s` resolved audit labels and a fresh
+recheck sample of `m_s` of those audited traces, drawn by SRSWOR within the
+stratum and independently of the original audit sample. The recheck is a new
+blinded design over the same traces, resolved with the same ingestion tools,
+and its labels are compared with the original audit labels. Let
+
+- `D_s` be the number of the `n_s` audit labels in stratum `s` that are wrong
+  (they disagree with the truth),
+- `d_s` be the number of disagreements between the original audit labels and
+  the `m_s` recheck labels,
+- `x_s` be the number of audit labels marked wrong, so the true number of
+  wrong traces in the original audit sample satisfies `X_s <= x_s + D_s`
+  because each mislabeled audit trace can hide at most one wrong trace.
+
+Assume the recheck labels are gold. Then `d_s ~ Hypergeometric(n_s, D_s, m_s)`,
+and the same exact hypergeometric inversion used for the audit gives
+
+```
+u_s = round(hypergeom_upper(d_s, m_s, n_s, alpha_recheck_s) * n_s),
+P(D_s <= u_s) >= 1 - alpha_recheck_s.
+```
+
+When every audited label is rechecked (`m_s = n_s`), `u_s = d_s` exactly.
+The adjusted wrong count is
+
+```
+x'_s = min(n_s, x_s + u_s),
+```
+
+which is a worst-case count: every potentially mislabeled label is treated as
+a possibly hidden wrong trace, even if a disagreement ran the other way.
+The ordinary audit bound is then computed with the adjusted count,
+`U'_s = hypergeom_upper(x'_s, n_s, W_s, alpha_audit_s)`. On the recheck event
+`D_s <= u_s`, we have `X_s <= x_s + D_s <= x'_s`, and since `hypergeom_upper`
+is nondecreasing in its first argument, the audit coverage argument applies
+with `x'_s` in place of `x_s` conditionally on the audit sample. The same
+one-shot selection argument then holds with `U'_s`.
+
+**Splitting delta.** The total risk `delta` is split into
+`delta_audit = (1 - share) * delta` and `delta_recheck = share * delta`, with
+`share` set by `recheck_share` (default `0.5`), and each side is calibrated
+simultaneously over the `m` strata (Bonferroni or Sidak). A union bound over
+both sides and all strata bounds the overall failure probability by
+`sum_s alpha_audit_s + sum_s alpha_recheck_s <= delta_audit + delta_recheck =
+delta`. Increasing `share` sharpens the label-error bound and widens the audit
+bound; it does not change the total guarantee.
+
+**Strata with no recheck labels.** If a stratum has audit labels but no
+recheck labels, `D_s` is unbounded, so the implementation sets
+`max_mislabels = n_s`, `x'_s = n_s`, and `U'_s = 1.0`, and adds a warning. Such
+a stratum is effectively unaudited for retention purposes: it can only be
+kept if its weight is small enough that a weighted average with `1.0` stays
+under the budget. A partial recheck cannot tighten a stratum that received no
+recheck labels. Rechecking more labels reduces `u_s` and is the main lever on
+the cost of this protection.
+
+**What voids the recheck guarantee.** The recheck sample must be drawn as a
+fresh probability sample within each audited stratum, independently of the
+original labels, and the recheck labels must be correct. Hand-picking
+suspicious audit items to recheck, reusing the original audit labels as the
+recheck, letting the recheck rater see the original labels, or conditioning
+the recheck sample on the responses void the probability argument just as a
+convenience audit does. The recheck does not model two fallible raters or
+estimate a rater's error rate; it bounds the number of audit labels that could
+be wrong, and a biased or careless recheck can make that bound too small.
+Recheck works with judge screening: the recheck is drawn from the judge-clean
+audit labels and the same proof applies to the retained judge-clean pool.
 
 ## Two-stage certified rule
 
@@ -513,12 +592,20 @@ configuration.
 The guarantee is conditional on the audit being a probability sample and on
 the labels being right. In particular:
 
-- **The gold labels must be correct.** A rater error is a wrong `D_s`. Two
-  raters with adjudication, clear instructions, and a reported kappa help,
-  and seeded check items (see "Checking the raters") can reveal a careless
-  or biased rater, but Assay does not model label noise and does not correct
-  for it. If labels are wrong, the certificate is about the rater-labeled
-  pool, not the true one.
+- **The labels must be correct, or protected by a recheck.** A rater error is
+  a wrong `D_s`. Two raters with adjudication, clear instructions, and a
+  reported kappa help, and seeded check items (see "Checking the raters") can
+  reveal a careless or biased rater, but Assay does not model label noise by
+  default. For a one-shot certified audit, "Label-error recheck" above widens
+  the wrong counts by an exact bound on how many audit labels could be wrong,
+  at the cost of splitting `delta` and wider bounds. That protection assumes
+  the recheck sample was drawn independently within each audited stratum and
+  that the recheck labels are correct; without a recheck, wrong audit labels
+  void the guarantee.
+- **A recheck must be a fresh probability sample with gold labels.** Do not
+  hand-pick audit items to recheck, reuse the original audit labels, or show
+  the recheck rater the original labels. Strata with no recheck labels receive
+  bound `1.0`, and label errors in those strata are not bounded.
 - **The sample must follow the design.** SRSWOR within each stratum,
   independent across strata, with sample sizes fixed before seeing the
   labels. Hand-picked "representative" traces, or adding traces after looking
@@ -665,6 +752,21 @@ without screening to 79.2% at a mean true wrong rate of 2.42% and a mean
 bound of 6.17% (budget 7%). The simulation illustrates the argument above in
 one setting; it is not part of the proof. Saved output and limitations are in
 `validation/results/JUDGE_RESULTS.md`.
+
+`validation/recheck.py` checks label-error protection. It builds a fixed
+three-stratum population with known true gold labels, fixes audit labels with
+10% / 4% / 7% mislabels among accepted traces in the `label_errors` setting
+and exact gold labels in the `gold_labels` setting, and repeats the one-shot
+certified workflow for 500 replicates with a 180-label audit and a fresh
+90-label within-stratum recheck at `share = 0.5`, budget 20%, and
+`delta = 10%`. In the noisy-label setting the plain audit certifies all 500
+replicates and violates its bound in 101 of them (20.20%), while the recheck
+audit certifies 45 of 500 (9.0%) with zero violations and a mean bound of
+18.45%. When labels are gold, the plain audit has one bound violation in 500
+and the recheck audit has zero violations, but certification drops from 500 of
+500 to 295 of 500 (59.0%) because delta is split. The simulation illustrates
+the coverage argument in one setting; it is not part of the proof. Saved
+output and limitations are in `validation/results/RECHECK_RESULTS.md`.
 
 ## References
 

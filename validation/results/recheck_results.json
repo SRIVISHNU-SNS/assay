@@ -1,0 +1,69 @@
+{
+  "schema": "assay.validation.recheck/v1",
+  "reps": 500,
+  "budget": 0.2,
+  "delta": 0.1,
+  "recheck_share": 0.5,
+  "audit_labels": 180,
+  "recheck_labels": 90,
+  "seed_base": 2026,
+  "scenarios": [
+    {
+      "setting": "label_errors",
+      "audit_labels": 180,
+      "recheck_labels": 90,
+      "recheck_share": 0.5,
+      "budget": 0.2,
+      "delta": 0.1,
+      "plain": {
+        "n_replicates": 500,
+        "n_certified": 500,
+        "certified_rate": 1.0,
+        "n_violations": 101,
+        "violation_rate_over_replicates": 0.202,
+        "violation_rate_among_certified": 0.202,
+        "mean_risk_bound": 0.08700588235294117,
+        "mean_fraction_retained": 1.0
+      },
+      "recheck": {
+        "n_replicates": 500,
+        "n_certified": 45,
+        "certified_rate": 0.09,
+        "n_violations": 0,
+        "violation_rate_over_replicates": 0.0,
+        "violation_rate_among_certified": 0.0,
+        "mean_risk_bound": 0.18453314659197012,
+        "mean_fraction_retained": 0.8392156862745094
+      }
+    },
+    {
+      "setting": "gold_labels",
+      "audit_labels": 180,
+      "recheck_labels": 90,
+      "recheck_share": 0.5,
+      "budget": 0.2,
+      "delta": 0.1,
+      "plain": {
+        "n_replicates": 500,
+        "n_certified": 500,
+        "certified_rate": 1.0,
+        "n_violations": 1,
+        "violation_rate_over_replicates": 0.002,
+        "violation_rate_among_certified": 0.002,
+        "mean_risk_bound": 0.13366470588235294,
+        "mean_fraction_retained": 1.0
+      },
+      "recheck": {
+        "n_replicates": 500,
+        "n_certified": 295,
+        "certified_rate": 0.59,
+        "n_violations": 0,
+        "violation_rate_over_replicates": 0.0,
+        "violation_rate_among_certified": 0.0,
+        "mean_risk_bound": 0.18768622703318616,
+        "mean_fraction_retained": 0.8253240279162509
+      }
+    }
+  ],
+  "elapsed_seconds": 58.63
+}

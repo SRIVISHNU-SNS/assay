@@ -53,6 +53,7 @@ from assay.proof import (
     write_proof_pack,
 )
 from assay.rater import rater_html, rater_items
+from assay.recheck import RecheckBounds, design_recheck, recheck_bounds
 from assay.report import build_report
 from assay.stats import (
     cohen_kappa,
@@ -80,6 +81,7 @@ __all__ = [
     "ProofContents",
     "ProofError",
     "ProofVerification",
+    "RecheckBounds",
     "RunResult",
     "StudioServer",
     "Verification",
@@ -95,6 +97,7 @@ __all__ = [
     "cp_upper",
     "create_studio_server",
     "design_audit",
+    "design_recheck",
     "detect_columns",
     "hypergeom_upper",
     "ingest_labels",
@@ -112,6 +115,7 @@ __all__ = [
     "rater_html",
     "rater_items",
     "read_proof_pack",
+    "recheck_bounds",
     "run_oneshot",
     "run_sequential",
     "run_twostage",

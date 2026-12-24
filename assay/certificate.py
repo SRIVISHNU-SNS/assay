@@ -43,6 +43,7 @@ from assay.certify import (
 from assay.corpus import Corpus, StratumKey, stratum_dict, stratum_label
 from assay.format import pct, table
 from assay.judge import JudgeScreen, screen_corpus, screening_block
+from assay.recheck import RecheckBounds, recheck_block, recheck_bounds
 from assay.stats import hypergeom_upper, jeffreys_rate, weighted_mean
 
 CERT_SCHEMA = "assay.certificate/v1"
@@ -186,6 +187,38 @@ def _check_budget_delta(budget: float, delta: float) -> None:
         raise ValueError(f"delta must lie in (0, 1), got {delta}")
 
 
+def _recheck_strata_extra(bounds: RecheckBounds, i: int) -> dict:
+    return {
+        "n_rechecked": int(bounds.n_rechecked[i]),
+        "n_mismatches": int(bounds.n_mismatches[i]),
+        "max_mislabels": int(bounds.max_mislabels[i]),
+        "n_wrong_adjusted": int(bounds.x_adjusted[i]),
+        "alpha_recheck": float(bounds.recheck_alpha[i]),
+        "upper_bound_before": float(bounds.base_upper[i]),
+    }
+
+
+def _recheck_warnings(bounds: RecheckBounds, counts: AuditCounts) -> list[str]:
+    warnings: list[str] = []
+    unrechecked = [
+        stratum_label(counts.keys[i])
+        for i in range(counts.m)
+        if counts.n[i] > 0 and bounds.n_rechecked[i] == 0
+    ]
+    if unrechecked:
+        warnings.append(
+            "No recheck labels in: " + ", ".join(unrechecked) + ". Audit label errors there "
+            "are not bounded, so those strata receive upper bound 1.0."
+        )
+    if bounds.total_mismatches:
+        warnings.append(
+            f"Recheck found {bounds.total_mismatches:,} label disagreement(s) among "
+            f"{bounds.total_rechecked:,} rechecked labels; bounds were widened for mislabeled "
+            "audit labels."
+        )
+    return warnings
+
+
 def run_oneshot(
     corpus: Corpus,
     labels: pd.DataFrame,
@@ -196,6 +229,8 @@ def run_oneshot(
     simultaneous: str = "bonferroni",
     method: str = "certified",
     judge_labels: pd.DataFrame | JudgeScreen | None = None,
+    recheck_labels: pd.DataFrame | None = None,
+    recheck_share: float = 0.5,
 ) -> RunResult:
     """One audit, then either a certified rule or a plugin rule.
 
@@ -209,12 +244,23 @@ def run_oneshot(
         judge-clean accepted traces enter the pool, stratum weights become the
         judge-clean counts, and the guarantee covers the retained judge-clean
         pool.
+    recheck_labels: optional resolved labels from a fresh SRSWOR recheck of
+        some audited traces. Only supported for method="certified". Each
+        stratum's wrong count is widened by the exact finite-population upper
+        bound on how many audit labels in that stratum could be wrong, and
+        `recheck_share` of delta is spent on those label-error bounds.
     """
     if method not in ("certified", "plugin"):
         raise ValueError("method must be 'certified' or 'plugin'")
     if rule not in RULES:
         raise ValueError(f"rule must be one of {RULES}")
     _check_budget_delta(budget, delta)
+    if recheck_labels is not None:
+        if method != "certified":
+            raise ValueError("recheck_labels is only supported with method='certified'")
+        if not np.isfinite(recheck_share) or not 0.0 < float(recheck_share) < 1.0:
+            raise ValueError(f"recheck_share must lie in (0, 1), got {recheck_share}")
+        recheck_share = float(recheck_share)
 
     screen = screen_corpus(corpus, judge_labels) if judge_labels is not None else None
     counts = audit_counts(corpus, labels, screen=screen)
@@ -222,10 +268,35 @@ def run_oneshot(
     warnings: list[str] = []
 
     if method == "certified":
-        upper, alpha = simultaneous_bounds(counts, delta, simultaneous)
+        recheck: RecheckBounds | None = None
+        if recheck_labels is None:
+            upper, alpha = simultaneous_bounds(counts, delta, simultaneous)
+        else:
+            recheck = recheck_bounds(
+                corpus,
+                counts,
+                labels,
+                recheck_labels,
+                delta=delta,
+                simultaneous=simultaneous,
+                share=recheck_share,
+            )
+            upper = recheck.upper
+            alpha = recheck.audit_alpha
         choice = choose_rule(counts, upper, budget, rule)
-        strata = _strata_block(counts, upper=upper, alpha=alpha, screen=screen)
+        if recheck is None:
+            strata = _strata_block(counts, upper=upper, alpha=alpha, screen=screen)
+        else:
+            strata = _strata_block(
+                counts,
+                upper=upper,
+                alpha=alpha,
+                extra=lambda i: _recheck_strata_extra(recheck, i),
+                screen=screen,
+            )
         warnings.extend(_warnings_for_audit(counts, choice, method="certified", screen=screen))
+        if recheck is not None:
+            warnings.extend(_recheck_warnings(recheck, counts))
         guarantee = None
         if choice["chosen"] is None:
             bound = None
@@ -237,34 +308,82 @@ def run_oneshot(
             kept_keys = [counts.keys[i] for i in np.flatnonzero(choice["mask"])]
             keep, keep_hash = _keep_and_digest(corpus, kept_keys, screen=screen)
             if certified:
-                if screen is None:
-                    scope = "realized retained pool, given this corpus and the audit labels"
-                    statement = (
-                        f"With probability at least {1.0 - delta:.2f}, at most {pct(bound, 2)} of the "
-                        f"retained traces are wrong (the budget was {pct(budget, 2)}). The guarantee "
-                        "covers the pool actually kept from this corpus. It rests on two assumptions: "
-                        "the audit labels are correct gold labels, and they were collected on a "
-                        "probability sample of each stratum (as `assay design` draws) independently of "
-                        "the verifier's verdict."
-                    )
+                if recheck is None:
+                    if screen is None:
+                        scope = "realized retained pool, given this corpus and the audit labels"
+                        statement = (
+                            f"With probability at least {1.0 - delta:.2f}, at most {pct(bound, 2)} of the "
+                            f"retained traces are wrong (the budget was {pct(budget, 2)}). The guarantee "
+                            "covers the pool actually kept from this corpus. It rests on two assumptions: "
+                            "the audit labels are correct gold labels, and they were collected on a "
+                            "probability sample of each stratum (as `assay design` draws) independently of "
+                            "the verifier's verdict."
+                        )
+                    else:
+                        scope = (
+                            "realized retained judge-clean pool, given this corpus, the judge labels, "
+                            "and the audit labels"
+                        )
+                        statement = (
+                            f"With probability at least {1.0 - delta:.2f}, at most {pct(bound, 2)} of the "
+                            f"retained judge-clean traces are wrong (the budget was {pct(budget, 2)}). "
+                            f"The judge labels (digest {screen.digest}) were fixed before the audit "
+                            "sample was drawn, and only accepted traces the judge labeled 1 entered the "
+                            "sampled pool. The guarantee covers the pool actually kept from this corpus. "
+                            "It rests on two assumptions: the audit labels are correct gold labels, and "
+                            "they were collected on a probability sample of the judge-clean traces in "
+                            "each stratum (as `assay design` draws) independently of the verifier's "
+                            "verdict and the judge's label. No assumption is made about the judge's "
+                            "accuracy: missed errors remain for the audit to find, and correctly flagged "
+                            "traces are only left out of the retained pool."
+                        )
                 else:
-                    scope = (
-                        "realized retained judge-clean pool, given this corpus, the judge labels, "
-                        "and the audit labels"
-                    )
-                    statement = (
-                        f"With probability at least {1.0 - delta:.2f}, at most {pct(bound, 2)} of the "
-                        f"retained judge-clean traces are wrong (the budget was {pct(budget, 2)}). "
-                        f"The judge labels (digest {screen.digest}) were fixed before the audit "
-                        "sample was drawn, and only accepted traces the judge labeled 1 entered the "
-                        "sampled pool. The guarantee covers the pool actually kept from this corpus. "
-                        "It rests on two assumptions: the audit labels are correct gold labels, and "
-                        "they were collected on a probability sample of the judge-clean traces in "
-                        "each stratum (as `assay design` draws) independently of the verifier's "
-                        "verdict and the judge's label. No assumption is made about the judge's "
-                        "accuracy: missed errors remain for the audit to find, and correctly flagged "
-                        "traces are only left out of the retained pool."
-                    )
+                    n_re_total = recheck.total_rechecked
+                    n_mis_total = recheck.total_mismatches
+                    audit_share_text = pct(1.0 - recheck_share, 0)
+                    recheck_share_text = pct(recheck_share, 0)
+                    if screen is None:
+                        scope = (
+                            "realized retained pool, given this corpus, the audit labels, and the "
+                            "recheck labels"
+                        )
+                        statement = (
+                            f"With probability at least {1.0 - delta:.2f}, at most {pct(bound, 2)} of the "
+                            f"retained traces are wrong (the budget was {pct(budget, 2)}). Label errors "
+                            f"were bounded by rechecking {n_re_total:,} of {int(counts.n_labels):,} audit "
+                            f"labels ({n_mis_total:,} disagreement(s)), drawn as a simple random sample "
+                            "without replacement within each stratum and independently of the audit "
+                            f"labels. The risk level delta was split between audit-sampling bounds "
+                            f"({audit_share_text} of delta) and label-error bounds ({recheck_share_text} "
+                            "of delta), combined by a union bound over both sides and strata. The guarantee "
+                            "covers the pool actually kept from this corpus. It rests on three assumptions: the "
+                            "recheck labels are correct gold labels, the audit labels were collected on "
+                            "a probability sample of each stratum (as `assay design` draws), and the "
+                            "recheck sample was drawn independently of the audit labels."
+                        )
+                    else:
+                        scope = (
+                            "realized retained judge-clean pool, given this corpus, the judge labels, "
+                            "the audit labels, and the recheck labels"
+                        )
+                        statement = (
+                            f"With probability at least {1.0 - delta:.2f}, at most {pct(bound, 2)} of the "
+                            f"retained judge-clean traces are wrong (the budget was {pct(budget, 2)}). "
+                            f"The judge labels (digest {screen.digest}) were fixed before the audit "
+                            "sample was drawn, and only accepted traces the judge labeled 1 entered the "
+                            f"sampled pool. Label errors were bounded by rechecking {n_re_total:,} of "
+                            f"{int(counts.n_labels):,} audit labels ({n_mis_total:,} disagreement(s)), "
+                            "drawn as a simple random sample without replacement within each stratum "
+                            "and independently of the audit labels. The risk level delta was split "
+                            f"between audit-sampling bounds ({audit_share_text} of delta) and "
+                            f"label-error bounds ({recheck_share_text} of delta), combined by a union "
+                            "bound over both sides and strata. The guarantee covers the pool actually kept "
+                            "from this corpus. It rests on three assumptions: the recheck labels are correct gold "
+                            "labels, the audit labels were collected on a probability sample of the "
+                            "judge-clean traces in each stratum (as `assay design` draws), and the "
+                            "recheck sample was drawn independently of the audit labels. No assumption "
+                            "is made about the judge's accuracy."
+                        )
                 guarantee = {
                     "confidence": 1.0 - delta,
                     "budget": budget,
@@ -280,7 +399,20 @@ def run_oneshot(
             "rule": rule,
             "simultaneous": simultaneous,
         }
+        if recheck is not None:
+            parameters["recheck_share"] = recheck_share
         pilot_block = None
+        recheck_cert = (
+            recheck_block(
+                recheck,
+                counts,
+                recheck_labels,
+                delta=delta,
+                share=recheck_share,
+            )
+            if recheck is not None and recheck_labels is not None
+            else None
+        )
     else:
         choice = choose_rule(counts, estimates, budget, rule)
         strata = _strata_block(counts, screen=screen)
@@ -296,6 +428,7 @@ def run_oneshot(
         cert_method = "plugin"
         parameters = {"budget": budget, "delta": delta, "rule": rule, "simultaneous": None}
         pilot_block = None
+        recheck_cert = None
 
     cert = {
         "schema": CERT_SCHEMA,
@@ -309,6 +442,8 @@ def run_oneshot(
     }
     if screen is not None:
         cert["screening"] = screening_block(screen)
+    if recheck_cert is not None:
+        cert["recheck"] = recheck_cert
     cert.update(
         {
             "strata": strata,
@@ -875,11 +1010,59 @@ def certificate_markdown(cert: dict) -> str:
                 "(above the budget; not certified)"
             )
     lines.append(f"- Labels digest: `{cert['audit']['labels_digest']}`")
+    recheck = cert.get("recheck")
+    if recheck is not None:
+        lines.append(
+            f"- Recheck: {recheck['n_labels']:,} labels rechecked, "
+            f"{recheck['n_mismatches']:,} disagreed with the audit labels "
+            f"(digest `{recheck['labels_digest']}`)"
+        )
     lines.append("")
     if cert["guarantee"] is not None:
         lines.append("## What this certifies")
         lines.append("")
         lines.append(cert["guarantee"]["statement"])
+        lines.append("")
+    if recheck is not None:
+        lines.append("## Recheck")
+        lines.append("")
+        lines.append(
+            f"{recheck['n_labels']:,} audited labels were rechecked independently; "
+            f"{recheck['n_mismatches']:,} disagreed with the original audit labels. "
+            f"Delta was split with {pct(recheck['alpha_share'], 0)} for label-error bounds "
+            f"and {pct(1.0 - recheck['alpha_share'], 0)} for audit-sampling bounds; a union "
+            "bound over both sides and strata keeps the overall confidence."
+        )
+        lines.append("")
+        recheck_rows = []
+        for s in recheck["strata"]:
+            recheck_rows.append(
+                [
+                    s["stratum"],
+                    f"{s['n_audited']:,}",
+                    f"{s['n_rechecked']:,}",
+                    f"{s['n_mismatches']:,}",
+                    f"{s['max_mislabels']:,}",
+                    f"{s['n_wrong_before']} -> {s['n_wrong_adjusted']}",
+                    pct(s["upper_bound_before"], 2),
+                    pct(s["upper_bound_after"], 2),
+                ]
+            )
+        lines.append(
+            table(
+                [
+                    "Stratum",
+                    "Audited",
+                    "Rechecked",
+                    "Mismatches",
+                    "Max mislabels",
+                    "Wrong (audit -> adjusted)",
+                    "Bound before",
+                    "Bound after",
+                ],
+                recheck_rows,
+            )
+        )
         lines.append("")
     if method == "sequential_cp" and cert.get("sequential") is not None:
         seq = cert["sequential"]
@@ -1083,12 +1266,15 @@ def verify_certificate(
     pilot_labels: pd.DataFrame | None = None,
     keep: pd.DataFrame | None = None,
     judge_labels: pd.DataFrame | JudgeScreen | None = None,
+    recheck_labels: pd.DataFrame | None = None,
 ) -> Verification:
     """Recompute a certificate from the corpus and labels and compare.
 
     A screened certificate carries a `screening` block and needs the same
-    judge labels to verify. Unscreened certificates need no judge labels, and
-    passing judge labels for one is an error rather than being ignored.
+    judge labels to verify. A label-error protected certificate carries a
+    `recheck` block and needs the same recheck labels to verify. Passing
+    judge or recheck labels for a certificate that does not use them is an
+    error rather than being ignored.
     """
     problems: list[str] = []
     notes: list[str] = []
@@ -1143,6 +1329,22 @@ def verify_certificate(
             )
             return Verification(False, problems, notes)
 
+    has_recheck = "recheck" in cert
+    if has_recheck and method != "oneshot_cp":
+        problems.append("recheck: only oneshot_cp certificates can carry a recheck block")
+        return Verification(False, problems, notes)
+    if has_recheck and recheck_labels is None:
+        problems.append(
+            "recheck_labels: this certificate has a recheck block and cannot be verified "
+            "without the recheck labels"
+        )
+        return Verification(False, problems, notes)
+    if not has_recheck and recheck_labels is not None:
+        problems.append(
+            "recheck_labels: recheck labels were given but the certificate has no recheck block"
+        )
+        return Verification(False, problems, notes)
+
     try:
         budget = float(params["budget"])
         delta = float(params["delta"])
@@ -1178,6 +1380,8 @@ def verify_certificate(
                 simultaneous=params.get("simultaneous", "bonferroni"),
                 method="certified",
                 judge_labels=judge_labels,
+                recheck_labels=recheck_labels,
+                recheck_share=float(params.get("recheck_share", 0.5)),
             )
         else:
             result = run_oneshot(
@@ -1216,6 +1420,14 @@ def verify_certificate(
             problems.append(
                 "judge_labels: the judge labels file does not match the digest in the certificate"
             )
+    if "recheck" in expected:
+        actual_recheck = cert.get("recheck")
+        if not isinstance(actual_recheck, dict):
+            actual_recheck = {}
+        if actual_recheck.get("labels_digest") != expected["recheck"]["labels_digest"]:
+            problems.append(
+                "recheck_labels: the recheck labels file does not match the digest in the certificate"
+            )
     if problems:
         return Verification(False, problems, notes)
 
@@ -1228,6 +1440,8 @@ def verify_certificate(
     ]
     if "screening" in expected:
         checked_top.append("screening")
+    if "recheck" in expected:
+        checked_top.append("recheck")
     checked_top += ["strata"]
     if "sequential" in expected:
         checked_top.append("sequential")
@@ -1260,6 +1474,12 @@ def verify_certificate(
         notes.append(
             "Certificate is judge-screened: the guarantee covers the retained judge-clean pool; "
             "judge accuracy is not assumed."
+        )
+    if "recheck" in expected:
+        notes.append(
+            "Label-error recheck: "
+            f"{expected['recheck']['n_mismatches']} mismatch(es) among "
+            f"{expected['recheck']['n_labels']} rechecked labels; recheck labels are assumed correct."
         )
     if method == "plugin":
         notes.append("Method is plugin: the numbers are point estimates and no risk guarantee is claimed.")

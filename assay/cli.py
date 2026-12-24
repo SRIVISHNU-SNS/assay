@@ -34,6 +34,7 @@ from assay.corpus import CorpusError, load_corpus, read_table, stratum_label
 from assay.format import num, pct, table
 from assay.plan import pilot_assumed_risks, plan_audit, plan_markdown
 from assay.proof import PROOF_FILENAME, verify_proof_pack, write_proof_pack
+from assay.recheck import design_recheck
 from assay.report import build_report
 from assay.studio import serve
 
@@ -206,6 +207,45 @@ def cmd_design(args) -> int:
     return 0
 
 
+def cmd_recheck(args) -> int:
+    labels = load_labels(args.labels)
+    design = design_recheck(
+        args.design,
+        labels,
+        args.n,
+        allocation=args.allocation,
+        seed=args.seed,
+        response_tail_chars=args.response_tail,
+    )
+    paths = write_design(design, args.out)
+    print(
+        f"Wrote {design.meta['n_sampled']} recheck labels to {args.out} "
+        f"(source design: {args.design}, allocation: {args.allocation}, seed: {args.seed})."
+    )
+    for warning in design.meta.get("warnings", []):
+        print(f"WARNING: {warning}")
+    print("")
+    print("Give the recheck sheet.csv, the responses folder, and RATER_INSTRUCTIONS.md to the rater.")
+    print("A single-file offline rater app is also written to rater.html; it exports sheet.csv.")
+    print("Keep key.csv private; it is only needed for `assay ingest`.")
+    print("")
+    rows = []
+    for s in design.meta["strata"]:
+        rows.append(
+            [
+                f"`{s['stratum']}`",
+                f"{s['audit_labels']:,}",
+                str(s["allocated"]),
+                str(s["sampled"]),
+            ]
+        )
+    print(table(["Stratum", "Audited labels", "Allocated", "Sampled"], rows))
+    print("")
+    print(f"Sheet: {paths['sheet']}")
+    print(f"Key: {paths['key']}")
+    return 0
+
+
 def cmd_ingest(args) -> int:
     key = read_table(args.key)
     rater_a = read_table(args.rater_a)
@@ -230,6 +270,9 @@ def cmd_certify(args) -> int:
     corpus = _load_corpus(args)
     labels = load_labels(args.labels)
     judge_labels = _load_judge_labels(args)
+    recheck_labels = load_labels(args.recheck_labels) if args.recheck_labels else None
+    if recheck_labels is not None and args.method != "certified":
+        raise AuditError("--recheck-labels is only supported with the one-shot certified method")
     pilot = None
     if args.method == "twostage":
         if not args.pilot_labels:
@@ -279,6 +322,8 @@ def cmd_certify(args) -> int:
             simultaneous=args.simultaneous,
             method="certified" if args.method == "certified" else "plugin",
             judge_labels=judge_labels,
+            recheck_labels=recheck_labels,
+            recheck_share=args.recheck_share,
         )
     paths = write_certificate(result.certificate, args.out, result.keep)
     proof = write_proof_pack(
@@ -289,6 +334,7 @@ def cmd_certify(args) -> int:
         pilot_labels=pilot,
         judge_labels=judge_labels,
         keep=result.keep,
+        recheck_labels=recheck_labels,
     )
     print(certificate_markdown(result.certificate), end="")
     print("")
@@ -355,8 +401,15 @@ def cmd_verify(args) -> int:
     pilot = load_labels(args.pilot_labels) if args.pilot_labels else None
     keep = read_table(args.keep) if args.keep else None
     judge_labels = _load_judge_labels(args)
+    recheck_labels = load_labels(args.recheck_labels) if args.recheck_labels else None
     result = verify_certificate(
-        cert, corpus, labels, pilot_labels=pilot, keep=keep, judge_labels=judge_labels
+        cert,
+        corpus,
+        labels,
+        pilot_labels=pilot,
+        keep=keep,
+        judge_labels=judge_labels,
+        recheck_labels=recheck_labels,
     )
     return _print_verification(cert, result.ok, result.problems, result.notes)
 
@@ -491,6 +544,20 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--out", required=True, help="path for the resolved labels CSV")
     p.set_defaults(handler=cmd_ingest)
 
+    p = sub.add_parser("recheck", help="draw a blinded recheck sample from audited labels")
+    p.add_argument(
+        "--design",
+        required=True,
+        help="original audit design directory containing sheet.csv, key.csv, and responses/",
+    )
+    p.add_argument("--labels", required=True, help="resolved audit labels to recheck")
+    p.add_argument("--n", type=int, required=True, help="number of audited labels to recheck")
+    p.add_argument("--allocation", choices=["equal", "proportional", "sqrt"], default="proportional")
+    p.add_argument("--seed", type=int, default=0)
+    p.add_argument("--response-tail", type=int, default=3000, help="characters of each response to show in the sheet")
+    p.add_argument("--out", required=True, help="directory for the recheck sheet.csv, key.csv, and responses/")
+    p.set_defaults(handler=cmd_recheck)
+
     p = sub.add_parser("certify", help="select a retained set and write a certificate")
     _add_corpus_args(p)
     p.add_argument("--labels", required=True, help="labels file; the certification audit for twostage")
@@ -498,6 +565,16 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument(
         "--judge-labels",
         help="judge labels table (trace_id, judge_label); certificate covers the retained judge-clean pool",
+    )
+    p.add_argument(
+        "--recheck-labels",
+        help="recheck labels from `assay recheck` + `assay ingest`; widens bounds for audit label errors",
+    )
+    p.add_argument(
+        "--recheck-share",
+        type=float,
+        default=0.5,
+        help="fraction of delta spent on label-error bounds when --recheck-labels is given (default 0.5)",
     )
     p.add_argument(
         "--method",
@@ -531,6 +608,10 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument(
         "--judge-labels",
         help="judge labels table (trace_id, judge_label); required when the certificate has a screening block",
+    )
+    p.add_argument(
+        "--recheck-labels",
+        help="recheck labels file; required when the certificate has a recheck block",
     )
     p.add_argument("--keep", help="keep.csv to check against the certified selection")
     p.set_defaults(handler=cmd_verify)
