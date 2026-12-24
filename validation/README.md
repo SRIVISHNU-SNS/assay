@@ -48,3 +48,24 @@ python validation/judge.py --reps 50          # quicker run
 It writes `results/judge_results.json` and `results/JUDGE_RESULTS.md`. The
 committed judge results come from the default 1,000-replicate run; see
 `results/JUDGE_RESULTS.md` for the numbers and limitations.
+
+`recheck.py` is a Monte Carlo check of label-error protection for the one-shot
+certified audit. It builds a fixed three-stratum population with known true
+gold labels and, for each replicate, draws a 180-label stratified audit and
+(for the recheck arm) a fresh 90-label within-stratum SRSWOR recheck, spending
+50% of `delta` on label-error bounds. Two settings are run: `label_errors`,
+where the audit mislabels 10%, 4%, and 7% of traces in the three strata, and
+`gold_labels`, where every audit label is true gold. The script compares the
+plain audit with the recheck-adjusted audit on bound coverage, certification
+rate, and mean bound.
+
+```
+python validation/recheck.py                  # 500 replicates per setting
+python validation/recheck.py --reps 100       # quicker run
+```
+
+It writes `results/recheck_results.json` and `results/RECHECK_RESULTS.md`. The
+committed recheck results come from the default 500-replicate run; see
+`results/RECHECK_RESULTS.md` for the numbers and limitations. The simulation
+assumes the recheck sample is independent of the audit labels and the recheck
+labels are correct.

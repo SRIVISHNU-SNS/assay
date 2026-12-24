@@ -8,6 +8,8 @@ All notable changes to Assay are recorded in this file. The format follows
 
 ### Added
 
+- Label-error recheck for one-shot certified audits (`assay recheck`, `--recheck-labels`, `--recheck-share`, and `run_oneshot(..., recheck_labels=..., recheck_share=0.5)`). A fresh blinded SRSWOR recheck within each stratum bounds how many audit labels could be wrong with an exact hypergeometric bound; each stratum's wrong count is adjusted upward by that bound, and `delta` is split between label-error and audit-sampling bounds with a union bound over both sides and strata. Certificates gain an optional top-level `recheck` block and per-stratum recheck fields, proof packs embed `recheck_labels.csv`, and `assay verify` requires matching recheck labels for a rechecked certificate and rejects them for unsupported methods. Supported only for `oneshot_cp`, and composes with judge screening.
+
 - Sequential certified audits with early stopping (`method="sequential_cp"`). Pre-register `K` looks with `assay design --looks K`; labels are split into nested batches carried in the private key's `look` column. Each look spends `delta/K` with simultaneous exact bounds over strata; a union bound over looks and strata preserves the exact `1-delta` guarantee. The procedure stops at the first certifying look, saving labels when the audit is already clean early while preserving the guarantee.
 
 - Portable one-file proof packs (`proof.assay`, schema `assay.proof/v1`). `assay certify` auto-writes `out/proof.assay`; it embeds a minimal canonical corpus, labels/pilot/judge data, certificate JSON/MD, keep list, and manifest with SHA-256 of every member. `assay verify proof.assay` verifies offline with no separate corpus, labels, or judge file.
@@ -64,7 +66,9 @@ First public release. The API and the certificate schema may change before
 - OpenR1-Math-220k adapter (`assay convert --format openr1`) and an end to
   end demo on a numeric-decidable slice of shard 0 with proxy labels.
 - Monte Carlo validation of the certified rules (`validation/coverage.py`),
-  with saved results in `validation/results/`.
+  with saved results in `validation/results/`. A label-error recheck validation
+  (`validation/recheck.py`) reports noisy-label and gold-label coverage in
+  `validation/results/RECHECK_RESULTS.md`.
 - Test suite covering statistics, corpus, audit design and ingestion,
   certification, verification, planning, reporting, adapters, and the CLI.
 

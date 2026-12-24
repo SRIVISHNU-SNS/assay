@@ -28,9 +28,10 @@ that changes them will be listed in `CHANGELOG.md`.
 | `method` | string | `oneshot_cp`, `twostage_cp`, or `plugin`. See below. |
 | `certified` | bool or null | `true` or `false` for the certified methods; `null` for `plugin`. |
 | `corpus` | object | Digest and counts of the audited corpus. |
-| `parameters` | object | `budget`, `delta`, `rule`, `simultaneous`. |
+| `parameters` | object | `budget`, `delta`, `rule`, `simultaneous`, and `recheck_share` when recheck labels were used. |
 | `audit` | object | Digest and count of the labels used in the bound. |
 | `screening` | object (optional) | Judge screening summary. Present only when judge labels were supplied; absent on unscreened certificates. |
+| `recheck` | object (optional) | Label-error recheck summary. Present only on `oneshot_cp` certificates certified with recheck labels; absent otherwise. |
 | `strata` | list | One entry per stratum. |
 | `pilot` | object or null | Pilot audit details for `twostage_cp`, otherwise `null`. |
 | `decision` | object | The retained set, the rule that chose it, and the risk numbers. |
@@ -62,6 +63,7 @@ no bound, no confidence level, and no guarantee; `certified` is `null` and
 | `delta` | Allowed probability that the guarantee fails, in `(0, 1)`. Confidence is `1 - delta`. |
 | `rule` | `threshold` (candidates `S >= s0`) or `ranked` (prefixes of strata sorted by bound or estimate). |
 | `simultaneous` | `bonferroni` or `sidak` for `oneshot_cp`; `bonferroni_over_retained_strata` for `twostage_cp`; `null` for `plugin`. |
+| `recheck_share` | Share of `delta` spent on label-error bounds, in `(0, 1)`. Present only when recheck labels were used (default `0.5`). |
 
 ### `audit`
 
@@ -69,7 +71,9 @@ no bound, no confidence level, and no guarantee; `certified` is `null` and
 `trace_id`, and `n_labels` is the number of labels.
 
 For `twostage_cp`, `audit` refers to the certification labels. The pilot
-labels are recorded in `pilot.labels_digest`.
+labels are recorded in `pilot.labels_digest`. When recheck labels were used,
+their digest and counts are recorded in `recheck.labels_digest` and
+`recheck.n_labels`; `audit` still covers the original audit labels.
 
 ### `screening`
 
@@ -93,6 +97,33 @@ Labels parse like rater labels: `1`/`correct`/`true`/`yes` mark a trace clean,
 increments `n_uncertain`. The judge labels are fixed before the audit sample
 is drawn; the certificate's guarantee does not assume the judge is accurate.
 
+### `recheck`
+
+Present only on a `oneshot_cp` certificate produced with recheck labels. It
+records the independent recheck sample and how it widened the bounds for
+audit label errors. The recheck labels are a fresh within-stratum SRSWOR
+sample of the original audit labels, drawn and resolved with the same blinded
+tools as the audit.
+
+| Field | Meaning |
+|---|---|
+| `labels_digest` | SHA-256 over `trace_id<TAB>gold<LF>` lines of the resolved recheck labels, sorted by `trace_id`. |
+| `n_labels` | Number of recheck labels. |
+| `n_mismatches` | Rechecked labels that disagree with the original audit label for the same trace. |
+| `alpha_share` | The `recheck_share` parameter: share of `delta` assigned to label-error bounds. |
+| `delta_audit` | `(1 - alpha_share) * delta`, the risk budget for audit-sampling bounds. |
+| `delta_recheck` | `alpha_share * delta`, the risk budget for label-error bounds. |
+| `strata` | One entry per audited stratum, in corpus order. |
+
+Each `recheck.strata` entry has `key`, `stratum`, `n_audited`, `n_rechecked`,
+`n_mismatches`, `max_mislabels` (`u_s`, the exact upper bound on mislabeled
+audit labels in the stratum), `n_wrong_before` (`x_s`), `n_wrong_adjusted`
+(`x'_s = min(n_s, x_s + u_s)`), `alpha_audit`, `alpha_recheck`,
+`upper_bound_before` (the bound without the adjustment), and `upper_bound_after`
+(the bound that entered the rule selection). Strata with no recheck labels
+have `max_mislabels = n_audited`, `n_wrong_adjusted = n_audited`, and
+`upper_bound_after = 1.0`.
+
 ### `strata`
 
 Every stratum of the accepted corpus appears, including strata with no
@@ -114,8 +145,12 @@ The same two fields appear on the pilot-stratum entries in `pilot.strata` for
 `twostage_cp`.
 
 For `oneshot_cp`, each entry also has `upper_bound` (the exact one-sided
-bound `U_s`, `1.0` when unaudited) and `alpha` (the level spent on that
-stratum).
+bound `U_s`, `1.0` when unaudited) and `alpha` (the audit level spent on that
+stratum). When recheck labels were used, these are the adjusted bound
+`U'_s` and `alpha_audit`, and each entry adds `n_rechecked`, `n_mismatches`,
+`max_mislabels`, `n_wrong_adjusted`, `alpha_recheck`, and
+`upper_bound_before`; `n_wrong` remains the original observed wrong count.
+The same values are summarized in `recheck.strata`.
 
 For `twostage_cp`, each entry also has `in_pilot_rule` (whether the pilot
 retained the stratum), `pilot_n_audited`, `pilot_n_wrong`, `estimate`, and,
@@ -166,9 +201,15 @@ delta`), `budget`, `risk_bound`, `scope`, and a plain-language `statement`.
 The scope names what the guarantee conditions on: the corpus and the audit
 labels for `oneshot_cp`, and additionally the pilot audit for
 `twostage_cp`; for a screened certificate it also names the judge labels and
-the retained judge-clean pool. The statement then records the judge labels
-digest, says the judge labels were fixed before the audit sample was drawn,
-and states that no assumption is made about the judge's accuracy. It is a
+the retained judge-clean pool; for a rechecked certificate it also names the
+recheck labels. The statement then records the judge labels digest, says the
+judge labels were fixed before the audit sample was drawn, and states that no
+assumption is made about the judge's accuracy. When recheck labels were used,
+the statement records the number of rechecked labels, the number of
+disagreements, the split of `delta` between audit-sampling and label-error
+bounds, and the three assumptions: the recheck labels are correct gold labels,
+the audit labels came from a probability sample of each stratum, and the
+recheck sample was drawn independently of the audit labels. It is a
 guarantee about the realized retained (judge-clean) pool given the corpus
 and the labels, not about future corpora, flagged traces, or model quality.
 
@@ -180,22 +221,30 @@ feasible), `keep_digest` is `null`, and no `keep.csv` is written. A stale
 ## Verifying a certificate
 
 `assay verify certificate.json corpus --labels labels.csv [--pilot-labels
-pilot.csv] [--judge-labels judge.csv] [--keep keep.csv]` recomputes the
-certificate from the corpus and the labels and compares:
+pilot.csv] [--judge-labels judge.csv] [--recheck-labels recheck.csv] [--keep
+keep.csv]` recomputes the certificate from the corpus and the labels and
+compares:
 
 - whether the certificate has a `screening` block matches whether
   `--judge-labels` was supplied. A screened certificate cannot be verified
   without the judge labels, and judge labels given for an unscreened
   certificate are an error rather than being ignored;
+- whether the certificate has a `recheck` block matches whether
+  `--recheck-labels` was supplied. A rechecked certificate cannot be verified
+  without the recheck labels, recheck labels given for a certificate without
+  a `recheck` block are an error, and a certificate whose method is not
+  `oneshot_cp` cannot carry a `recheck` block;
 - the judge labels digest against the `screening.labels_digest` before
   recomputing, so a changed judge labels file is reported as
   `judge_labels: the judge labels file does not match the digest in the
   certificate`;
-- the labels digest (and the pilot labels digest for `twostage_cp`) first,
-  so a wrong labels file is reported as such;
+- the labels digest (and the pilot labels digest for `twostage_cp`, and the
+  recheck labels digest for a rechecked certificate) first, so a wrong labels
+  file is reported as such;
 - `method`, `certified`, `corpus`, `parameters`, `audit`, `screening` (for
-  screened certificates), `strata`, `pilot`, `decision`, and `guarantee`,
-  field by field, with numbers compared to `1e-9`;
+  screened certificates), `recheck` (for rechecked certificates), `strata`,
+  `pilot`, `decision`, and `guarantee`, field by field, with numbers compared
+  to `1e-9`;
 - the absence of unexpected fields outside those blocks and `created_at`,
   `warnings`, and `assay_version`;
 - `keep.csv`, row by row, when one is supplied: its trace ids must be
@@ -207,11 +256,30 @@ certificate from the corpus and the labels and compares:
 and continues; a mismatch in any checked field is a problem. For `plugin`,
 verification notes that no guarantee is claimed. For a valid screened
 certificate, verification adds a note that the guarantee covers the retained
-judge-clean pool. It exits non-zero when any check fails.
+judge-clean pool. For a valid rechecked certificate, verification adds a note
+with the number of mismatches among the rechecked labels and states that the
+recheck labels are assumed correct. It exits non-zero when any check fails.
 
 Verification shows that the certificate is internally consistent with the
-given corpus, labels, and (for a screened certificate) judge labels. It
-cannot check that the labels are right, that the sample was drawn as the
-design says, or that the judge labels were fixed before the sample was
-drawn; the digest binds which judge labels were used, not when they were
-produced. Those assumptions are stated in `docs/methods.md`.
+given corpus, labels, and (for a screened certificate) judge labels, and
+recheck labels where present. It cannot check that the labels are right,
+that the sample was drawn as the design says, or that the judge labels were
+fixed before the sample was drawn; the digest binds which judge labels were
+used, not when they were produced. Likewise it cannot check that the recheck
+sample was drawn independently or that the recheck labels are gold. Those
+assumptions are stated in `docs/methods.md`.
+
+## Proof packs
+
+`assay certify` also writes `proof.assay`, a zip archive with schema
+`assay.proof/v1` and a `manifest.json` listing every member's size and
+SHA-256. Members are `certificate.json`, `certificate.md`, `corpus.parquet`
+(minimal canonical corpus), `labels.csv`, and, when applicable,
+`pilot_labels.csv`, `judge_labels.csv`, `recheck_labels.csv`, and `keep.csv`.
+`assay verify proof.assay` checks the manifest hashes and then runs the same
+checks as `verify_certificate` using the embedded files. A proof pack for a
+rechecked certificate must contain `recheck_labels.csv`; a pack with
+`recheck_labels.csv` for a certificate without a `recheck` block is rejected,
+as is a rechecked certificate missing the embedded file. The manifest detects
+edited or swapped members but does not strengthen the statistical assumptions
+above.

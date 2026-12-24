@@ -468,6 +468,63 @@ The two-stage certificate uses the pilot counts as known and bounds the
 unseen remainder of each retained stratum at level `delta / |G*|`. The
 `plugin` output from step 6a is not a certificate; it is the pilot rule.
 
+### Rechecking audit labels
+
+The one-shot certified method assumes the resolved audit labels are gold. To
+bound how many of them could be wrong, draw a fresh blinded recheck sample from
+the audited traces and have a rater relabel it independently:
+
+```
+assay recheck --design audit/main --labels audit/main/labels.csv \
+    --n 100 --allocation proportional --seed 2030 --out audit/recheck
+#    Send audit/recheck/sheet.csv (or rater.html), responses/, and
+#    RATER_INSTRUCTIONS.md to a rater. Keep audit/recheck/key.csv private.
+assay ingest --key audit/recheck/key.csv --rater-a audit/recheck/rater_a.csv \
+    --uncertain-as wrong --out audit/recheck/labels.csv
+
+assay certify corpus.parquet --labels audit/main/labels.csv \
+    --recheck-labels audit/recheck/labels.csv --recheck-share 0.5 \
+    --method certified --rule threshold --budget 0.05 --delta 0.10 \
+    --out results/oneshot
+
+assay verify results/oneshot/certificate.json corpus.parquet \
+    --labels audit/main/labels.csv \
+    --recheck-labels audit/recheck/labels.csv --keep results/oneshot/keep.csv
+```
+
+`assay recheck` samples audited traces by SRSWOR within each stratum, using the
+same allocation options as `design`, and writes the usual blinded packet
+(`sheet.csv`, `rater.html`, `responses/`, `RATER_INSTRUCTIONS.md`, and the
+private `key.csv`). `--n` is capped at the number of resolved audited labels in
+each stratum; if the total cannot be placed, `design.json` and the command
+output report the shortfall and warn. Resolve the returned recheck sheet with
+`assay ingest` exactly like the audit sheet. The recheck labels file has the
+same `trace_id`, `gold`, and `source` columns.
+
+At certification time each rechecked stratum gets an exact hypergeometric upper
+bound `u_s` on the number of mislabeled audit labels from the observed
+disagreement count, the adjusted wrong count `x'_s = min(n_s, x_s + u_s)`, and
+an audit bound computed from `x'_s`. `--recheck-share` (default `0.5`) splits
+`delta`: `share * delta` is spent on the label-error bounds and
+`(1 - share) * delta` on the audit-sampling bounds, with a simultaneous
+calibration and union bound over both sides and strata. Rechecking all audited
+labels makes `u_s` the exact disagreement count. A stratum with audit labels
+but no recheck labels gets `u_s = n_s`, adjusted wrong count `n_s`, and upper
+bound `1.0`, plus a warning; rechecking at least one label in every audited
+stratum avoids that.
+
+Recheck is only supported for `--method certified` (one-shot). Two-stage,
+sequential, and plugin runs reject `--recheck-labels`. It composes with judge
+screening: pass `--judge-labels` to design, certify, and verify as usual, and
+draw the recheck from the judge-clean audit labels (the recheck design reads
+the original key, so pass the original design directory). The guarantee then
+rests on three assumptions: the recheck labels are correct gold labels, the
+audit labels were collected on a probability sample of each stratum, and the
+recheck sample was drawn independently of the audit labels. Hand-picking items
+to recheck, showing the rater the original labels, or drawing the recheck from
+a biased subset voids the bound. The certificate gains a `recheck` block, and
+its proof pack embeds `recheck_labels.csv`.
+
 `--method plugin` on a single audit is available for exploratory looks at a
 dataset. It reports point estimates, sets `certified` to `null`, and carries
 no guarantee.
@@ -484,9 +541,14 @@ assay verify results/oneshot/certificate.json corpus.parquet \
 ```
 
 For a two-stage certificate add `--pilot-labels pilot/pilot_labels.csv`; for
-a judge-screened certificate add `--judge-labels judge.csv`. `verify` exits
-non-zero if anything does not match. See `docs/certificate-format.md` for the
-fields and what is checked.
+a judge-screened certificate add `--judge-labels judge.csv`; for a rechecked
+one-shot certificate add `--recheck-labels audit/recheck/labels.csv`. `verify`
+requires the recheck labels for a certificate with a `recheck` block, rejects
+recheck labels for a certificate without one or for an unsupported method, and
+exits non-zero if anything does not match. For a rechecked certificate the
+proof pack already includes `recheck_labels.csv`, so
+`assay verify results/oneshot/proof.assay` works offline. See
+`docs/certificate-format.md` for the fields and what is checked.
 
 To build a training set, join `keep.csv` on `trace_id` and keep the rows with
 `keep == 1`. `keep.csv` lists every accepted trace of the corpus with a 0 or
@@ -512,7 +574,11 @@ The bound is only as good as the audit behind it. In particular:
   direction they happen to go. Two raters, adjudication, a reported kappa,
   and seeded check items reduce the risk and help you notice a problem;
   Assay does not model rater error away, and a seeded check is only as
-  informative as the seeds resemble the audit items.
+  informative as the seeds resemble the audit items. A one-shot recheck bounds
+  how many audit labels could be wrong, but only if the recheck sample is a
+  fresh independent probability sample within each audited stratum and the
+  recheck labels are themselves gold. Hand-picking suspicious items or
+  revealing the original labels to the recheck rater voids the bound.
 - **Changing the corpus.** Adding, removing, re-filtering, or re-scoring
   traces changes the pool the certificate is about. Certify the corpus you
   will train on.

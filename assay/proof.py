@@ -1,9 +1,9 @@
 """Portable proof packs: one file that carries everything needed to verify.
 
 A proof pack is a zip archive with a ``.assay`` suffix. It embeds a minimal
-canonical corpus, the resolved audit labels, the optional pilot and judge
-labels, the keep list, the certificate and its markdown summary, and a
-manifest that records the SHA-256 of every member. ``assay verify
+canonical corpus, the resolved audit labels, the optional pilot, judge, and
+recheck labels, the keep list, the certificate and its markdown summary, and
+a manifest that records the SHA-256 of every member. ``assay verify
 proof.assay`` checks the manifest and then recomputes the certificate
 offline, with no separate corpus, labels, or judge file to find.
 
@@ -85,6 +85,7 @@ def write_proof_pack(
     pilot_labels: pd.DataFrame | None = None,
     judge_labels: pd.DataFrame | JudgeScreen | None = None,
     keep: pd.DataFrame | None = None,
+    recheck_labels: pd.DataFrame | None = None,
 ) -> str:
     """Write a self-contained ``.assay`` proof pack and return its path."""
     target = Path(path)
@@ -102,6 +103,8 @@ def write_proof_pack(
         payloads["pilot_labels.csv"] = _labels_bytes(pilot_labels)
     if judge_labels is not None:
         payloads["judge_labels.csv"] = _judge_bytes(corpus, judge_labels)
+    if recheck_labels is not None:
+        payloads["recheck_labels.csv"] = _labels_bytes(recheck_labels)
     if keep is not None:
         keep_frame = keep.copy()
         keep_frame["trace_id"] = keep_frame["trace_id"].astype(str)
@@ -142,6 +145,7 @@ class ProofContents:
     judge_labels: pd.DataFrame | None
     keep: pd.DataFrame | None
     files: dict[str, bytes]
+    recheck_labels: pd.DataFrame | None = None
 
 
 def _read_table_bytes(data: bytes) -> pd.DataFrame:
@@ -218,6 +222,14 @@ def read_proof_pack(path: str | Path) -> ProofContents:
     judge = None
     if "judge_labels.csv" in contents:
         judge = _read_table_bytes(contents["judge_labels.csv"])
+    recheck = None
+    if "recheck_labels.csv" in contents:
+        try:
+            recheck = validate_labels_frame(
+                _read_table_bytes(contents["recheck_labels.csv"]), "proof recheck_labels.csv"
+            )
+        except Exception as exc:
+            raise ProofError(f"could not read the embedded recheck labels: {exc}") from exc
     keep = None
     if "keep.csv" in contents:
         keep = _read_table_bytes(contents["keep.csv"])
@@ -231,6 +243,7 @@ def read_proof_pack(path: str | Path) -> ProofContents:
         judge_labels=judge,
         keep=keep,
         files=contents,
+        recheck_labels=recheck,
     )
 
 
@@ -265,6 +278,13 @@ def verify_proof_pack(path: str | Path) -> ProofVerification:
         problems.append("judge_labels: this proof pack is missing judge_labels.csv")
     if not has_screening and contents.judge_labels is not None:
         problems.append("judge_labels: this proof pack has judge labels for an unscreened certificate")
+    has_recheck = "recheck" in cert
+    if has_recheck and contents.recheck_labels is None:
+        problems.append("recheck_labels: this proof pack is missing recheck_labels.csv")
+    if not has_recheck and contents.recheck_labels is not None:
+        problems.append(
+            "recheck_labels: this proof pack has recheck labels for a certificate without a recheck block"
+        )
     decision = cert.get("decision") if isinstance(cert.get("decision"), dict) else {}
     if decision.get("keep_digest") is not None and contents.keep is None:
         problems.append("keep: this proof pack is missing keep.csv")
@@ -278,6 +298,7 @@ def verify_proof_pack(path: str | Path) -> ProofVerification:
         pilot_labels=contents.pilot_labels,
         keep=contents.keep,
         judge_labels=contents.judge_labels if has_screening else None,
+        recheck_labels=contents.recheck_labels if has_recheck else None,
     )
     problems.extend(check.problems)
     notes.extend(check.notes)
