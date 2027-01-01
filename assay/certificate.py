@@ -43,8 +43,15 @@ from assay.certify import (
 from assay.corpus import Corpus, StratumKey, stratum_dict, stratum_label
 from assay.format import pct, table
 from assay.judge import JudgeScreen, screen_corpus, screening_block
-from assay.recheck import RecheckBounds, recheck_block, recheck_bounds
-from assay.stats import hypergeom_upper, jeffreys_rate, weighted_mean
+from assay.recheck import (
+    RecheckBounds,
+    recheck_block,
+    recheck_bounds,
+    recheck_bounds_from_counts,
+    recheck_look_counts,
+    recheck_strata_block,
+)
+from assay.stats import hypergeom_upper, jeffreys_rate, simultaneous_alphas, weighted_mean
 
 CERT_SCHEMA = "assay.certificate/v1"
 METHODS = ("oneshot_cp", "plugin", "twostage_cp", "sequential_cp")
@@ -187,6 +194,12 @@ def _check_budget_delta(budget: float, delta: float) -> None:
         raise ValueError(f"delta must lie in (0, 1), got {delta}")
 
 
+def _check_recheck_share(recheck_share: float) -> float:
+    if not np.isfinite(recheck_share) or not 0.0 < float(recheck_share) < 1.0:
+        raise ValueError(f"recheck_share must lie in (0, 1), got {recheck_share}")
+    return float(recheck_share)
+
+
 def _recheck_strata_extra(bounds: RecheckBounds, i: int) -> dict:
     return {
         "n_rechecked": int(bounds.n_rechecked[i]),
@@ -258,9 +271,7 @@ def run_oneshot(
     if recheck_labels is not None:
         if method != "certified":
             raise ValueError("recheck_labels is only supported with method='certified'")
-        if not np.isfinite(recheck_share) or not 0.0 < float(recheck_share) < 1.0:
-            raise ValueError(f"recheck_share must lie in (0, 1), got {recheck_share}")
-        recheck_share = float(recheck_share)
+        recheck_share = _check_recheck_share(recheck_share)
 
     screen = screen_corpus(corpus, judge_labels) if judge_labels is not None else None
     counts = audit_counts(corpus, labels, screen=screen)
@@ -524,6 +535,8 @@ def run_sequential(
     rule: str = "threshold",
     simultaneous: str = "bonferroni",
     judge_labels: pd.DataFrame | JudgeScreen | None = None,
+    recheck_labels: pd.DataFrame | None = None,
+    recheck_share: float = 0.5,
 ) -> RunResult:
     """Group-sequential certified audit with pre-registered looks.
 
@@ -538,6 +551,13 @@ def run_sequential(
     certified. Reporting the first certifying look (instead of peeking
     freely) is what keeps the guarantee exact while saving labels when the
     audit is already clean early.
+
+    With `recheck_labels`, each rechecked audit label is matched back to its
+    original audit look; at look k the recheck sample restricted to look <= k
+    is a simple random sample without replacement of the cumulative audit
+    labels. `recheck_share` of delta is spent equally across looks on
+    label-error bounds and the rest equally across looks on audit bounds, so
+    a union bound over both sides, strata, and looks still gives 1 - delta.
     """
     if isinstance(looks, bool) or not isinstance(looks, (int, np.integer)):
         raise ValueError("looks must be a whole number")
@@ -547,10 +567,27 @@ def run_sequential(
     if rule not in RULES:
         raise ValueError(f"rule must be one of {RULES}")
     _check_budget_delta(budget, delta)
+    if recheck_labels is not None:
+        recheck_share = _check_recheck_share(recheck_share)
 
     screen = screen_corpus(corpus, judge_labels) if judge_labels is not None else None
     look_array = _parse_looks(labels, looks)
     alpha_per_look = delta / looks
+    recheck_counts = None
+    audit_alpha_side = None
+    recheck_alpha_side = None
+    if recheck_labels is not None:
+        recheck_counts = recheck_look_counts(
+            corpus, labels, recheck_labels, looks=looks, look_array=look_array
+        )
+        m = len(corpus.keys)
+        audit_alpha_side = simultaneous_alphas(
+            m, alpha_per_look * (1.0 - recheck_share), simultaneous
+        )
+        recheck_alpha_side = simultaneous_alphas(
+            m, alpha_per_look * recheck_share, simultaneous
+        )
+        assert audit_alpha_side is not None and recheck_alpha_side is not None
     history: list[dict] = []
     stopping = None
     final_counts = None
@@ -558,6 +595,7 @@ def run_sequential(
     final_upper = None
     final_alpha = None
     final_estimates = None
+    final_recheck = None
 
     for k in range(1, looks + 1):
         cumulative = labels.loc[look_array <= k].reset_index(drop=True)
@@ -565,7 +603,19 @@ def run_sequential(
             raise ValueError(f"no labels have look <= {k}; look 1 needs at least one label")
         counts = audit_counts(corpus, cumulative, screen=screen)
         estimates = plugin_scores(counts)
-        upper, alpha = simultaneous_bounds(counts, alpha_per_look, simultaneous)
+        if recheck_counts is None:
+            upper, alpha = simultaneous_bounds(counts, alpha_per_look, simultaneous)
+            look_recheck = None
+        else:
+            look_recheck = recheck_bounds_from_counts(
+                counts,
+                recheck_counts.n_rechecked[k - 1],
+                recheck_counts.n_mismatches[k - 1],
+                audit_alpha=audit_alpha_side,
+                recheck_alpha=recheck_alpha_side,
+            )
+            upper = look_recheck.upper
+            alpha = look_recheck.audit_alpha
         choice = choose_rule(counts, upper, budget, rule)
         feasible = choice["chosen"] is not None
         bound = float(choice["risk_score"]) if feasible else None
@@ -580,6 +630,10 @@ def run_sequential(
             "certified": is_certified,
             "stopped": is_certified,
         }
+        if look_recheck is not None:
+            entry["n_rechecked"] = int(look_recheck.total_rechecked)
+            entry["n_mismatches"] = int(look_recheck.total_mismatches)
+            entry["recheck_strata"] = recheck_strata_block(look_recheck, counts)
         history.append(entry)
         final_counts, final_choice, final_upper, final_alpha, final_estimates = (
             counts,
@@ -588,6 +642,7 @@ def run_sequential(
             alpha,
             estimates,
         )
+        final_recheck = look_recheck
         if is_certified:
             stopping = k
             break
@@ -596,6 +651,8 @@ def run_sequential(
     assert final_upper is not None and final_alpha is not None and final_estimates is not None
     warnings: list[str] = []
     warnings.extend(_warnings_for_audit(final_counts, final_choice, method="certified", screen=screen))
+    if final_recheck is not None:
+        warnings.extend(_recheck_warnings(final_recheck, final_counts))
     decision = history[-1]["decision"]
     if stopping is not None:
         certified = True
@@ -608,33 +665,93 @@ def run_sequential(
             warnings.append(
                 f"The audit stopped at look {stopping} of {looks}; labels in later looks were not used."
             )
-        if screen is None:
-            scope = "realized retained pool, given this corpus and the sequential audit labels"
-            statement = (
-                f"With probability at least {1.0 - delta:.2f}, at most {pct(bound, 2)} of the "
-                f"retained traces are wrong (the budget was {pct(budget, 2)}). The audit had "
-                f"{looks} pre-registered look(s) with equal alpha spending (delta/{looks} per look) "
-                f"and stopped at look {stopping}, the first look whose chosen set met the budget. "
-                "The guarantee covers the pool actually kept from this corpus. It rests on two "
-                "assumptions: the audit labels are correct gold labels, and they were collected on "
-                "a probability sample of each stratum (as `assay design` draws) nested across looks."
-            )
+            if (
+                recheck_counts is not None
+                and final_recheck is not None
+                and recheck_counts.total_rechecked > final_recheck.total_rechecked
+            ):
+                warnings.append("Recheck labels for later looks were not used.")
+        if final_recheck is None:
+            if screen is None:
+                scope = "realized retained pool, given this corpus and the sequential audit labels"
+                statement = (
+                    f"With probability at least {1.0 - delta:.2f}, at most {pct(bound, 2)} of the "
+                    f"retained traces are wrong (the budget was {pct(budget, 2)}). The audit had "
+                    f"{looks} pre-registered look(s) with equal alpha spending (delta/{looks} per look) "
+                    f"and stopped at look {stopping}, the first look whose chosen set met the budget. "
+                    "The guarantee covers the pool actually kept from this corpus. It rests on two "
+                    "assumptions: the audit labels are correct gold labels, and they were collected on "
+                    "a probability sample of each stratum (as `assay design` draws) nested across looks."
+                )
+            else:
+                scope = (
+                    "realized retained judge-clean pool, given this corpus, the judge labels, and the "
+                    "sequential audit labels"
+                )
+                statement = (
+                    f"With probability at least {1.0 - delta:.2f}, at most {pct(bound, 2)} of the "
+                    f"retained judge-clean traces are wrong (the budget was {pct(budget, 2)}). The "
+                    f"judge labels (digest {screen.digest}) were fixed before the audit sample was "
+                    f"drawn. The audit had {looks} pre-registered look(s) with equal alpha spending "
+                    f"(delta/{looks} per look) and stopped at look {stopping}, the first look whose "
+                    "chosen set met the budget. The guarantee covers the pool actually kept from this "
+                    "corpus. It rests on two assumptions: the audit labels are correct gold labels, "
+                    "and they were collected on a probability sample of the judge-clean traces in each "
+                    "stratum nested across looks; no assumption is made about the judge's accuracy."
+                )
         else:
-            scope = (
-                "realized retained judge-clean pool, given this corpus, the judge labels, and the "
-                "sequential audit labels"
-            )
-            statement = (
-                f"With probability at least {1.0 - delta:.2f}, at most {pct(bound, 2)} of the "
-                f"retained judge-clean traces are wrong (the budget was {pct(budget, 2)}). The "
-                f"judge labels (digest {screen.digest}) were fixed before the audit sample was "
-                f"drawn. The audit had {looks} pre-registered look(s) with equal alpha spending "
-                f"(delta/{looks} per look) and stopped at look {stopping}, the first look whose "
-                "chosen set met the budget. The guarantee covers the pool actually kept from this "
-                "corpus. It rests on two assumptions: the audit labels are correct gold labels, "
-                "and they were collected on a probability sample of the judge-clean traces in each "
-                "stratum nested across looks; no assumption is made about the judge's accuracy."
-            )
+            n_re_total = final_recheck.total_rechecked
+            n_mis_total = final_recheck.total_mismatches
+            audit_share_text = pct(1.0 - recheck_share, 0)
+            recheck_share_text = pct(recheck_share, 0)
+            if screen is None:
+                scope = (
+                    "realized retained pool, given this corpus, the sequential audit labels, and "
+                    "the recheck labels"
+                )
+                statement = (
+                    f"With probability at least {1.0 - delta:.2f}, at most {pct(bound, 2)} of the "
+                    f"retained traces are wrong (the budget was {pct(budget, 2)}). The audit had "
+                    f"{looks} pre-registered look(s) with equal alpha spending (delta/{looks} per look) "
+                    f"and stopped at look {stopping}, the first look whose chosen set met the budget. "
+                    f"Label errors were bounded by rechecking {n_re_total:,} of "
+                    f"{int(final_counts.n_labels):,} audit labels ({n_mis_total:,} disagreement(s)), "
+                    "drawn as a simple random sample without replacement within each stratum and "
+                    "independently of the audit labels. The risk level delta was split between "
+                    f"audit-sampling bounds ({audit_share_text} of delta) and label-error bounds "
+                    f"({recheck_share_text} of delta), each spent equally across the {looks} look(s) "
+                    "and combined by a union bound over both sides, strata, and looks. The guarantee "
+                    "covers the pool actually kept from this corpus. It rests on three assumptions: "
+                    "the recheck labels are correct gold labels, the audit labels were collected on "
+                    "a probability sample of each stratum (as `assay design` draws) nested across "
+                    "looks, and the recheck sample was drawn independently of the audit labels."
+                )
+            else:
+                scope = (
+                    "realized retained judge-clean pool, given this corpus, the judge labels, the "
+                    "sequential audit labels, and the recheck labels"
+                )
+                statement = (
+                    f"With probability at least {1.0 - delta:.2f}, at most {pct(bound, 2)} of the "
+                    f"retained judge-clean traces are wrong (the budget was {pct(budget, 2)}). The "
+                    f"judge labels (digest {screen.digest}) were fixed before the audit sample was "
+                    f"drawn. The audit had {looks} pre-registered look(s) with equal alpha spending "
+                    f"(delta/{looks} per look) and stopped at look {stopping}, the first look whose "
+                    "chosen set met the budget. "
+                    f"Label errors were bounded by rechecking {n_re_total:,} of "
+                    f"{int(final_counts.n_labels):,} audit labels ({n_mis_total:,} disagreement(s)), "
+                    "drawn as a simple random sample without replacement within each stratum and "
+                    "independently of the audit labels. The risk level delta was split between "
+                    f"audit-sampling bounds ({audit_share_text} of delta) and label-error bounds "
+                    f"({recheck_share_text} of delta), each spent equally across the {looks} look(s) "
+                    "and combined by a union bound over both sides, strata, and looks. The guarantee "
+                    "covers the pool actually kept from this corpus. It rests on three assumptions: "
+                    "the recheck labels are correct gold labels, the audit labels were collected on "
+                    "a probability sample of the judge-clean traces in each stratum (as `assay "
+                    "design` draws) nested across looks, and the recheck sample was drawn "
+                    "independently of the audit labels. No assumption is made about the judge's "
+                    "accuracy."
+                )
         guarantee = {
             "confidence": 1.0 - delta,
             "budget": budget,
@@ -656,7 +773,27 @@ def run_sequential(
             "Nothing is retained; audit more traces or raise the budget."
         )
 
-    strata = _strata_block(final_counts, upper=final_upper, alpha=final_alpha, screen=screen)
+    if final_recheck is None:
+        strata = _strata_block(final_counts, upper=final_upper, alpha=final_alpha, screen=screen)
+    else:
+        recheck_final = final_recheck
+        strata = _strata_block(
+            final_counts,
+            upper=final_upper,
+            alpha=final_alpha,
+            extra=lambda i: _recheck_strata_extra(recheck_final, i),
+            screen=screen,
+        )
+    parameters = {
+        "budget": budget,
+        "delta": delta,
+        "rule": rule,
+        "simultaneous": simultaneous,
+        "looks": looks,
+        "alpha_spending": "equal",
+    }
+    if final_recheck is not None:
+        parameters["recheck_share"] = recheck_share
     cert = {
         "schema": CERT_SCHEMA,
         "assay_version": __version__,
@@ -664,14 +801,7 @@ def run_sequential(
         "method": "sequential_cp",
         "certified": certified,
         "corpus": _corpus_block(corpus),
-        "parameters": {
-            "budget": budget,
-            "delta": delta,
-            "rule": rule,
-            "simultaneous": simultaneous,
-            "looks": looks,
-            "alpha_spending": "equal",
-        },
+        "parameters": parameters,
         "audit": {
             "labels_digest": labels_digest(labels),
             "n_labels": int(len(labels)),
@@ -680,6 +810,15 @@ def run_sequential(
     }
     if screen is not None:
         cert["screening"] = screening_block(screen)
+    if final_recheck is not None and recheck_labels is not None and recheck_counts is not None:
+        cert["recheck"] = recheck_block(
+            final_recheck,
+            final_counts,
+            recheck_labels,
+            delta=delta,
+            share=recheck_share,
+            n_mismatches=recheck_counts.total_mismatches,
+        )
     cert.update(
         {
             "strata": strata,
@@ -1026,13 +1165,23 @@ def certificate_markdown(cert: dict) -> str:
     if recheck is not None:
         lines.append("## Recheck")
         lines.append("")
+        bounds_text = (
+            "a union bound over both sides, strata, and looks keeps the overall confidence."
+            if method == "sequential_cp"
+            else "a union bound over both sides and strata keeps the overall confidence."
+        )
         lines.append(
             f"{recheck['n_labels']:,} audited labels were rechecked independently; "
             f"{recheck['n_mismatches']:,} disagreed with the original audit labels. "
             f"Delta was split with {pct(recheck['alpha_share'], 0)} for label-error bounds "
-            f"and {pct(1.0 - recheck['alpha_share'], 0)} for audit-sampling bounds; a union "
-            "bound over both sides and strata keeps the overall confidence."
+            f"and {pct(1.0 - recheck['alpha_share'], 0)} for audit-sampling bounds; {bounds_text}"
         )
+        if method == "sequential_cp":
+            lines.append("")
+            lines.append(
+                "The table gives the cumulative recheck counts at the final reported look; "
+                "per-look counts appear in the look history below."
+            )
         lines.append("")
         recheck_rows = []
         for s in recheck["strata"]:
@@ -1075,6 +1224,7 @@ def certificate_markdown(cert: dict) -> str:
             f"stopping look: {stop_text}."
         )
         lines.append("")
+        rechecked_history = recheck is not None
         seq_rows = []
         for entry in seq["history"]:
             d = entry["decision"]
@@ -1089,23 +1239,25 @@ def certificate_markdown(cert: dict) -> str:
                 outcome = "no feasible set"
             else:
                 outcome = "over budget"
-            seq_rows.append(
-                [
-                    str(entry["look"]),
-                    str(entry["new_labels"]),
-                    str(entry["n_labels"]),
-                    str(entry["n_wrong"]),
-                    f"{int(d.get('n_retained', 0)):,}",
-                    bound_text,
-                    outcome,
-                ]
-            )
-        lines.append(
-            table(
-                ["Look", "New labels", "Cumulative", "Wrong", "Retained", "Risk bound", "Outcome"],
-                seq_rows,
-            )
-        )
+            row = [
+                str(entry["look"]),
+                str(entry["new_labels"]),
+                str(entry["n_labels"]),
+                str(entry["n_wrong"]),
+            ]
+            if rechecked_history:
+                row += [str(entry.get("n_rechecked", 0)), str(entry.get("n_mismatches", 0))]
+            row += [
+                f"{int(d.get('n_retained', 0)):,}",
+                bound_text,
+                outcome,
+            ]
+            seq_rows.append(row)
+        headers = ["Look", "New labels", "Cumulative", "Wrong"]
+        if rechecked_history:
+            headers += ["Rechecked", "Mismatches"]
+        headers += ["Retained", "Risk bound", "Outcome"]
+        lines.append(table(headers, seq_rows))
         lines.append("")
     if method == "twostage_cp" and cert["pilot"] is not None:
         pilot = cert["pilot"]
@@ -1330,8 +1482,10 @@ def verify_certificate(
             return Verification(False, problems, notes)
 
     has_recheck = "recheck" in cert
-    if has_recheck and method != "oneshot_cp":
-        problems.append("recheck: only oneshot_cp certificates can carry a recheck block")
+    if has_recheck and method not in ("oneshot_cp", "sequential_cp"):
+        problems.append(
+            "recheck: only oneshot_cp and sequential_cp certificates can carry a recheck block"
+        )
         return Verification(False, problems, notes)
     if has_recheck and recheck_labels is None:
         problems.append(
@@ -1369,6 +1523,8 @@ def verify_certificate(
                 rule=rule,
                 simultaneous=params.get("simultaneous", "bonferroni"),
                 judge_labels=judge_labels,
+                recheck_labels=recheck_labels,
+                recheck_share=float(params.get("recheck_share", 0.5)),
             )
         elif method == "oneshot_cp":
             result = run_oneshot(

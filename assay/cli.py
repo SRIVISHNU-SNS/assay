@@ -271,8 +271,10 @@ def cmd_certify(args) -> int:
     labels = load_labels(args.labels)
     judge_labels = _load_judge_labels(args)
     recheck_labels = load_labels(args.recheck_labels) if args.recheck_labels else None
-    if recheck_labels is not None and args.method != "certified":
-        raise AuditError("--recheck-labels is only supported with the one-shot certified method")
+    if recheck_labels is not None and args.method not in ("certified", "sequential"):
+        raise AuditError(
+            "--recheck-labels is only supported with --method certified or --method sequential"
+        )
     pilot = None
     if args.method == "twostage":
         if not args.pilot_labels:
@@ -307,6 +309,8 @@ def cmd_certify(args) -> int:
             rule=args.rule,
             simultaneous=args.simultaneous,
             judge_labels=judge_labels,
+            recheck_labels=recheck_labels,
+            recheck_share=args.recheck_share,
         )
     else:
         if args.pilot_labels:

@@ -180,13 +180,14 @@ samples are small.
 
 ## Label-error recheck
 
-The one-shot bound above assumes the audit labels are gold. If an auditor or
+The certified bounds above assume the audit labels are gold. If an auditor or
 rater mislabels some traces, the observed wrong count `x_s` can understate the
 truth and the bound can be too optimistic. `assay recheck` and the optional
-`recheck_labels=` argument to `run_oneshot` (or `--recheck-labels` on
-`assay certify`) buy protection against that failure mode without relabeling
-the whole audit. It is available only for the one-shot certified method
-(`oneshot_cp`); two-stage, sequential, and plugin runs reject recheck labels.
+`recheck_labels=` argument to `run_oneshot` or `run_sequential` (or
+`--recheck-labels` on `assay certify`) buy protection against that failure mode
+without relabeling the whole audit. It is available for the one-shot
+(`oneshot_cp`) and sequential (`sequential_cp`) certified methods. Two-stage
+and plugin runs reject recheck labels.
 
 Take an audited stratum `s` with `n_s` resolved audit labels and a fresh
 recheck sample of `m_s` of those audited traces, drawn by SRSWOR within the
@@ -226,7 +227,7 @@ is nondecreasing in its first argument, the audit coverage argument applies
 with `x'_s` in place of `x_s` conditionally on the audit sample. The same
 one-shot selection argument then holds with `U'_s`.
 
-**Splitting delta.** The total risk `delta` is split into
+**Splitting delta for one-shot.** The total risk `delta` is split into
 `delta_audit = (1 - share) * delta` and `delta_recheck = share * delta`, with
 `share` set by `recheck_share` (default `0.5`), and each side is calibrated
 simultaneously over the `m` strata (Bonferroni or Sidak). A union bound over
@@ -235,14 +236,52 @@ both sides and all strata bounds the overall failure probability by
 delta`. Increasing `share` sharpens the label-error bound and widens the audit
 bound; it does not change the total guarantee.
 
+**Sequential audits.** The same recheck file works with a sequential audit,
+without changing the blinded recheck design. The recheck sheet and key carry
+no look column; every recheck trace is matched back to its original audit
+label and therefore to that label's pre-registered look. Let `n_{s,k}`,
+`x_{s,k}` be the cumulative audit labels and wrong audit labels in stratum `s`
+with look at most `k`, and let `M_{s,k}`, `d_{s,k}` be the recheck labels and
+disagreements whose original audit labels have look at most `k`. The full
+recheck sample is a fresh SRSWOR of size `m_s` from the `n_s` audit labels, so
+conditioned on `M_{s,k} = m`, its restriction to the cumulative look `k`
+labels is an SRSWOR of size `m` from those `n_{s,k}` labels. If `D_{s,k}` is
+the number of mislabeled audit labels among them, the exact inversion gives
+
+```
+u_{s,k} = round(hypergeom_upper(d_{s,k}, M_{s,k}, n_{s,k}, alpha_recheck_{s,k}) * n_{s,k}),
+P(D_{s,k} <= u_{s,k} | M_{s,k}) >= 1 - alpha_recheck_{s,k},
+```
+
+and the bound holds unconditionally as well. Define the cumulative adjusted
+count `x'_{s,k} = min(n_{s,k}, x_{s,k} + u_{s,k})` and bound
+`U'_{s,k} = hypergeom_upper(x'_{s,k}, n_{s,k}, W_s, alpha_audit_{s,k})`, or
+`U'_{s,k} = 1` when `n_{s,k} = 0` or no recheck labels for that stratum have
+look at most `k`. Let `alpha_per_look = delta / K`. The audit side spends
+`(1 - share) * alpha_per_look` per look, calibrated simultaneously over the
+`m` strata, and the recheck side spends `share * alpha_per_look` per look,
+also calibrated simultaneously over strata. A union bound over both sides,
+all strata, and all `K` looks bounds the total failure probability by `delta`.
+The sequential selection and stopping argument is otherwise unchanged: at
+each look the rule uses the cumulative recheck evidence available for that
+look, and the procedure stops at the first certifying look. Recheck labels
+whose original audit labels have a later look than the stopping look are not
+used and produce a warning. The certificate's top-level `recheck` counts
+cover the whole recheck file, while `recheck.strata`, the strata table, and
+the sequential history rows report cumulative counts through the reported
+look.
+
 **Strata with no recheck labels.** If a stratum has audit labels but no
 recheck labels, `D_s` is unbounded, so the implementation sets
 `max_mislabels = n_s`, `x'_s = n_s`, and `U'_s = 1.0`, and adds a warning. Such
 a stratum is effectively unaudited for retention purposes: it can only be
 kept if its weight is small enough that a weighted average with `1.0` stays
-under the budget. A partial recheck cannot tighten a stratum that received no
-recheck labels. Rechecking more labels reduces `u_s` and is the main lever on
-the cost of this protection.
+under the budget. In a sequential audit this check is made per look on the
+cumulative recheck evidence, so a stratum can have bound `1.0` at an early
+look and receive a finite bound once recheck labels with a later look enter.
+A partial recheck cannot tighten a stratum that received no recheck labels.
+Rechecking more labels reduces `u_s` and is the main lever on the cost of this
+protection.
 
 **What voids the recheck guarantee.** The recheck sample must be drawn as a
 fresh probability sample within each audited stratum, independently of the
@@ -254,7 +293,8 @@ convenience audit does. The recheck does not model two fallible raters or
 estimate a rater's error rate; it bounds the number of audit labels that could
 be wrong, and a biased or careless recheck can make that bound too small.
 Recheck works with judge screening: the recheck is drawn from the judge-clean
-audit labels and the same proof applies to the retained judge-clean pool.
+audit labels and the same proof applies to the retained judge-clean pool, for
+both one-shot and sequential audits.
 
 ## Two-stage certified rule
 
@@ -321,163 +361,60 @@ condition applies to the proposed pool `G*` and not to some other set: the
 guarantee is derived conditional on `G*`, and `G*` was chosen before the
 certification labels were drawn.
 
-## One-shot certified rule
-
-The one-shot procedure takes one audit, labels it, and runs:
-
-1. Compute `U_s` for every stratum at level `delta` (Bonferroni or Sidak).
-2. Build a nested family of candidate retained sets from the data:
-   - `threshold`: for each distinct `S` value `s0` in the corpus, the
-     candidate `{s : S_s >= s0}` (keep strata whose prompt had at least `s0`
-     accepted traces);
-   - `ranked`: sort strata by `U_s` ascending, breaking ties by stratum key,
-     and take prefixes of that order, from the single cleanest stratum to all
-     strata.
-3. For a candidate `G`, compute the bound `B(G) = sum_{s in G} W_s U_s / sum_{s in G} W_s`. Keep the feasible candidate (`B(G) <= budget`) with the largest total weight `sum_{s in G} W_s`. Because the candidates are nested, this candidate is unique.
-
-**Why selection cannot break the bound.** The candidate is chosen using the
-same labels that produce `U_s`, which is data-dependent. The argument does not
-care. On the event `E`, which concerns every stratum at once,
-
-```
-tau(G) = sum_{s in G} W_s tau_s / W_G <= sum_{s in G} W_s U_s / W_G = B(G) <= budget
-```
-
-for the chosen `G`, whatever rule picked it. `E` is defined before the rule
-runs and does not depend on which `G` is chosen. This is also why the
-threshold and ranked families need no separate multiplicity adjustment for
-the candidate search: the simultaneous coverage is over all strata, not over
-candidates.
-
-The reported *estimated* wrong rate uses Jeffreys-smoothed stratum estimates
-`(x_s + 1/2) / (n_s + 1)` (with unaudited strata treated as wholly wrong for
-the plugin rule). It is a descriptive number for readers and is not used in
-the guarantee. The estimate and the upper bound can differ substantially when
-samples are small.
-
-## Two-stage certified rule
-
-The two-stage design avoids spending the certification budget on strata that
-a cheap pilot would reject anyway:
-
-1. **Pilot.** Draw and label a pilot sample with `assay design` (any
-   allocation). Choose a retained set `G*` using the plugin rule on the pilot
-   labels: Jeffreys estimates per stratum, the same threshold or ranked
-   candidate families, and the largest-weight candidate whose weighted
-   estimate is at most `budget`. Let `k = |G*|`. If the pilot keeps nothing,
-   the procedure stops and nothing is certified.
-2. **Certification sample.** Draw a fresh sample from the traces *not in the
-   pilot* in the strata of `G*`, independently in each stratum, with the
-   desired allocation. Pilot traces are excluded, so the two samples are
-   disjoint. Labels in strata outside `G*` are ignored (the certificate warns
-   if any were supplied).
-3. **Bound.** For each `s` in `G*`, let `W_s` be the stratum size, `n_p,s` the
-   pilot labels in the stratum, `x_p,s` the pilot wrong count, `R_s = W_s - n_p,s`,
-   and `n_c,s, x_c,s` the certification labels and wrong count. With
-
-```
-H_s = hypergeom_upper(x_c,s, n_c,s, R_s, delta / k)      if n_c,s > 0
-H_s = 1                                                   if n_c,s = 0
-U_s = (x_p,s + R_s * H_s) / W_s
-```
-
-the bound for the pool is `B(G*) = sum_{s in G*} W_s U_s / sum_{s in G*} W_s`. The
-result is certified when `B(G*) <= budget`; otherwise it is not certified and
-nothing is retained. The sample sizes must satisfy `n_c,s <= R_s`; `run_twostage`
-raises an error otherwise.
-
-**Proof.** Condition on the pilot labels. Given them, `G*`, `k`, the counts
-`x_p,s`, and the remaining sizes `R_s` are fixed. In stratum `s` in `G*`, the
-remaining `R_s` traces contain `D_s - x_p,s` wrong traces. The certification
-sample is a fresh SRSWOR of size `n_c,s` from those `R_s` traces, independent
-of the pilot, so its wrong count is `Hypergeometric(R_s, D_s - x_p,s, n_c,s)`. By the coverage property of `hypergeom_upper` applied to the remainder
-population,
-
-```
-P( (D_s - x_p,s) / R_s <= H_s | pilot ) >= 1 - delta / k
-```
-
-for each `s` in `G*` (when `n_c,s = 0`, the event holds with probability 1
-because `H_s = 1`). Conditional on the pilot, `k` is a fixed number, so a
-union bound over those `k` strata gives, conditionally,
-
-```
-P( D_s <= x_p,s + R_s H_s for every s in G* | pilot ) >= 1 - k * (delta / k) = 1 - delta.
-```
-
-On that event `tau_s <= U_s` for every `s in G*`, hence
-`tau(G*) <= B(G*)`. Taking expectation over the pilot gives
-`P(tau(G*) <= B(G*)) >= 1 - delta`.
-
-The fresh sample is not decoration. The pilot labels both select `G*` and, if
-reused, would be asked to certify it. Conditioning on the pilot removes the
-selection randomness from the certification step, and the certification sample
-provides independent evidence about the traces the pilot did not see. Traces
-the pilot already labelled are accounted for by their known counts `x_p,s`;
-their remainder gets the exact remainder bound. This is also why the
-condition applies to the proposed pool `G*` and not to some other set: the
-guarantee is derived conditional on `G*`, and `G*` was chosen before the
-certification labels were drawn.
-
 ## Sequential certified rule
 
 The sequential design pre-registers `K` looks, each with equal alpha spending
-`delta / K`. Within each look, existing Bonferroni/Sidak simultaneous bounds
-apply over strata. A union bound over looks and strata preserves the exact
-`1 - delta` guarantee.
-
-The procedure stops at the first certifying look, saving labels when the audit
-is already clean early, while preserving the guarantee because peeking at
-later looks is not allowed:
+`alpha_per_look = delta / K`. Within each look, Bonferroni or Sidak
+calibration gives simultaneous bounds over strata. A union bound over looks
+and strata preserves the exact `1 - delta` guarantee. The procedure stops at
+the first certifying look, which saves labels when the audit is already clean
+early.
 
 1. **Design.** Draw a blinded design with `assay design --looks K`. Within each
-   stratum, sampled labels are randomly ordered and split into `K` nested
-   batches (as evenly as possible). The private key carries a `look` column
-   with values `1` through `K` for each audit item. Neither `sheet.csv` nor
-   `rater.html` changes: raters never see the look.
+   stratum, sampled labels are randomly ordered and split into `K` batches as
+   evenly as possible. The private key carries a `look` column with values `1`
+   through `K` for each audit item. Neither `sheet.csv` nor `rater.html`
+   changes: raters never see the look.
 2. **Label.** After ingest, the resolved labels carry the `look` column from
    the private key. Then certify with `assay certify --method sequential --looks K`.
-3. **Bound.** For look `k`, let `cumulative` be all labels with `look <= k`.
-   Compute the usual one-sided hypergeometric bound `U_s` for every stratum at
-   level `alpha_per_look = delta / K` (Bonferroni or Sidak simultaneously over
-   strata within that look). Then select a candidate retained set using the
-   threshold or ranked rule. If the weighted bound `B(G) <= budget`, the audit
-   stops at look `k`, and the overall guarantee is preserved: a union bound
-   over the `K` looks and the strata within each look gives simultaneous
-   coverage of probability at least `1 - delta` across all looks and strata
-   together.
+3. **Bound.** For look `k`, let the cumulative labels be all labels with
+   `look <= k`. Compute the exact one-sided hypergeometric bound `U_{s,k}` for
+   every stratum at level `alpha_per_look = delta / K` (Bonferroni or Sidak
+   simultaneously over strata). Select a candidate retained set using the
+   threshold or ranked rule. If its weighted bound is at most the budget, the
+   audit stops at look `k`. With recheck labels, use the cumulative recheck
+   adjustment and alpha split described under "Label-error recheck"; the
+   union bound then also covers the label-error side.
 4. **Stopping.** The procedure stops at the first look whose chosen set meets
    the budget. If no look certifies, nothing is retained. The certificate
    records the stopping look and a per-look history table.
 
-**Proof.** The audit labels are split into `K` pre-registered nested batches.
-Within each look `k`, the labels with `look <= k` form a simple random sample
-without replacement, so the exact hypergeometric bound applies at level
-`alpha_per_look = delta / K`. The simultaneous bounds over strata within that
-look follow from Bonferroni or Sidak calibration. The union bound over all `K`
-looks and all strata gives:
+**Proof.** The sampled labels in stratum `s` are randomly ordered and cut into
+pre-registered batches, so for every look `k` the cumulative labels with
+`look <= k` form a simple random sample without replacement of size `n_{s,k}`
+from the stratum population `W_s`. The exact hypergeometric bound therefore
+applies at level `alpha_{k,s}`. Bonferroni sets
+`alpha_{k,s} = alpha_per_look / m`; Sidak sets
+`alpha_{k,s} = 1 - (1 - alpha_per_look)^(1/m)`, which also satisfies
+`sum_s alpha_{k,s} <= alpha_per_look` when strata are independent. The union
+bound over all looks and strata gives
 
 ```
-P( any look k and any stratum s has U_s < tau_s ) <= sum_{k=1..K} sum_{s} alpha_{k,s} = K * (delta / K) * m = delta * m
+P(any look k and stratum s has U_{s,k} < tau_s)
+    <= sum_{k=1..K} sum_{s=1..m} alpha_{k,s}
+    <= sum_{k=1..K} alpha_per_look
+    = delta.
 ```
 
-Wait, the correct union bound counts each stratum once per look. Actually, the
-same stratification structure applies to every look; the union bound is over
-the `K` looks and the `m` strata. With `alpha` = `delta / K` per look per
-stratum (Bonferroni), or with Sidak under independence, the probability that
-*any* look's bound fails is at most `delta`. The key insight is that the labels
-for look `k` are a subset of the labels for look `k+1` (they are nested), so
-the events "look k's bound holds" and "look k+1's bound holds" are not
-independent, but the union bound over the `K` looks with equal `delta/K` per
-look gives exactly the right guarantee: if each look is checked at level
-`delta / K`, then the overall probability that some look's bound exceeds the
-budget is at most `delta`. The guarantee holds for the *first* certifying look
-because peeking at later look results is prohibited; stopping early does not
-weaken the overall coverage.
-
-The procedure stops at the first certifying look, and the certificate reports
-the stopping look, the alpha per look, a per-look history, and the overall
-guarantee statement.
+The nested samples make the events across looks dependent, but the union
+bound does not require independence. Let `E` be the event that all bounds at
+all looks and strata cover their stratum risks, so `P(E) >= 1 - delta`. The
+selection rule and stopping look depend on the labels, but on `E` every
+certifying look has true retained risk at most its computed bound and
+therefore at most the budget, whichever earlier look is reported first. Thus
+stopping at the first certifying look does not weaken the guarantee. The
+certificate reports the stopping look, the alpha per look, a per-look
+history, and the overall guarantee statement.
 
 ## Judge screening
 
@@ -596,16 +533,17 @@ the labels being right. In particular:
   a wrong `D_s`. Two raters with adjudication, clear instructions, and a
   reported kappa help, and seeded check items (see "Checking the raters") can
   reveal a careless or biased rater, but Assay does not model label noise by
-  default. For a one-shot certified audit, "Label-error recheck" above widens
-  the wrong counts by an exact bound on how many audit labels could be wrong,
-  at the cost of splitting `delta` and wider bounds. That protection assumes
-  the recheck sample was drawn independently within each audited stratum and
-  that the recheck labels are correct; without a recheck, wrong audit labels
-  void the guarantee.
+  default. For a one-shot or sequential certified audit, "Label-error recheck"
+  above widens the cumulative wrong counts by an exact bound on how many audit
+  labels could be wrong, at the cost of splitting `delta` and wider bounds.
+  That protection assumes the recheck sample was drawn independently within
+  each audited stratum and that the recheck labels are correct; without a
+  recheck, wrong audit labels void the guarantee.
 - **A recheck must be a fresh probability sample with gold labels.** Do not
   hand-pick audit items to recheck, reuse the original audit labels, or show
-  the recheck rater the original labels. Strata with no recheck labels receive
-  bound `1.0`, and label errors in those strata are not bounded.
+  the recheck rater the original labels. At a look with no cumulative recheck
+  labels for a stratum, that stratum receives bound `1.0`, and label errors in
+  the cumulative audit labels of that stratum are not bounded at that look.
 - **The sample must follow the design.** SRSWOR within each stratum,
   independent across strata, with sample sizes fixed before seeing the
   labels. Hand-picked "representative" traces, or adding traces after looking
@@ -759,7 +697,8 @@ three-stratum population with known true gold labels, fixes audit labels with
 and exact gold labels in the `gold_labels` setting, and repeats the one-shot
 certified workflow for 500 replicates with a 180-label audit and a fresh
 90-label within-stratum recheck at `share = 0.5`, budget 20%, and
-`delta = 10%`. In the noisy-label setting the plain audit certifies all 500
+`delta = 10%`. Sequential recheck is covered by the test suite, including a
+Monte Carlo coverage check; the validation script covers the one-shot arm. In the noisy-label setting the plain audit certifies all 500
 replicates and violates its bound in 101 of them (20.20%), while the recheck
 audit certifies 45 of 500 (9.0%) with zero violations and a mean bound of
 18.45%. When labels are gold, the plain audit has one bound violation in 500

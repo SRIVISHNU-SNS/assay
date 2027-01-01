@@ -687,7 +687,7 @@ def test_recheck_cli_roundtrip_and_errors(tmp_path, capsys):
         )
         == 2
     )
-    assert "only supported with the one-shot certified method" in capsys.readouterr().err
+    assert "only supported with --method certified or --method sequential" in capsys.readouterr().err
     assert (
         main(
             [
