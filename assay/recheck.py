@@ -28,10 +28,15 @@ relabelling the whole audit:
 
 The total risk level ``delta`` is split between the audit-sampling side and
 the label-error side, and a union bound over both sides and all strata keeps
-the overall guarantee at ``1 - delta``.  The bound is conditional on the
-recheck sample being independent of the original labels and on the recheck
-labels being correct; a biased or convenience recheck void the guarantee just
-as a biased audit sample does.
+the overall guarantee at ``1 - delta``.  For sequential audits, the recheck
+design stays blinded and carries no look column; each recheck trace is matched
+to its original audit label's look, and look ``k`` applies the same adjustment
+to the cumulative counts using disagreements whose original labels have look
+at most ``k``.  Each side is split across looks and combined with a union bound
+over both sides, strata, and looks.  The bound is conditional on the recheck
+sample being independent of the original labels and on the recheck labels
+being correct; a biased or convenience recheck voids the guarantee just as a
+biased audit sample does.
 """
 
 from __future__ import annotations
@@ -61,7 +66,7 @@ from assay.stats import hypergeom_upper, simultaneous_alphas
 
 @dataclass
 class RecheckBounds:
-    """Per-stratum label-error adjustment for a one-shot certified audit.
+    """Per-stratum label-error adjustment for a certified audit.
 
     All arrays are indexed by stratum in the canonical corpus order.
     """
@@ -82,6 +87,21 @@ class RecheckBounds:
     @property
     def total_mismatches(self) -> int:
         return int(self.n_mismatches.sum())
+
+
+@dataclass
+class RecheckLookCounts:
+    """Cumulative recheck evidence at each pre-registered sequential look.
+
+    Row ``k`` of ``n_rechecked`` and ``n_mismatches`` counts recheck labels
+    whose original audit label has look ``<= k + 1``. The totals cover the
+    whole recheck labels table.
+    """
+
+    n_rechecked: np.ndarray
+    n_mismatches: np.ndarray
+    total_rechecked: int
+    total_mismatches: int
 
 
 def _stratum_key(row: dict, has_group: bool) -> StratumKey:
@@ -375,30 +395,12 @@ def design_recheck(
     )
 
 
-def recheck_bounds(
+def _recheck_events(
     corpus: Corpus,
-    counts: AuditCounts,
     labels: pd.DataFrame,
     recheck_labels: pd.DataFrame,
-    *,
-    delta: float,
-    simultaneous: str = "bonferroni",
-    share: float = 0.5,
-) -> RecheckBounds:
-    """Compute audit bounds adjusted for rechecked label errors.
-
-    ``labels`` are the original resolved audit labels and ``recheck_labels``
-    are the resolved labels from a fresh SRSWOR recheck of some of those
-    audited traces.  ``share`` is the fraction of ``delta`` spent on the
-    label-error bounds; the remaining ``1 - share`` is spent on the audit
-    sampling bounds.  Strata with no recheck labels cannot have their label
-    errors bounded and keep the vacuous upper bound 1.0.
-    """
-    if not 0.0 < delta < 1.0:
-        raise ValueError(f"delta must lie in (0, 1), got {delta}")
-    if not np.isfinite(share) or not 0.0 < float(share) < 1.0:
-        raise ValueError(f"recheck share must lie in (0, 1), got {share}")
-    share = float(share)
+    look_array: np.ndarray | None = None,
+) -> tuple[np.ndarray, np.ndarray | None, np.ndarray]:
     if "trace_id" not in labels.columns or "gold" not in labels.columns:
         raise ValueError("audit labels must have trace_id and gold columns")
     audit_ids = labels["trace_id"].astype(str)
@@ -422,33 +424,85 @@ def recheck_bounds(
         str(tid): index[key]
         for tid, key in zip(accepted["trace_id"].astype(str), trace_keys)
     }
+    if look_array is not None:
+        if len(look_array) != len(labels):
+            raise ValueError("audit look assignments must match the audit labels")
+        look_by_tid = {
+            str(tid): int(look) for tid, look in zip(labels["trace_id"], look_array)
+        }
+    else:
+        look_by_tid = None
 
-    m = counts.m
-    n_rechecked = np.zeros(m, dtype=int)
-    n_mismatches = np.zeros(m, dtype=int)
+    idxs: list[int] = []
+    looks: list[int] = []
+    mismatches: list[bool] = []
     unknown = []
     for tid, gold in zip(recheck_df["trace_id"].astype(str), recheck_df["gold"].astype(int)):
-        if tid not in audit_gold:
+        if tid not in audit_gold or tid not in trace_to_idx:
             unknown.append(tid)
             continue
-        if tid not in trace_to_idx:
-            unknown.append(tid)
-            continue
-        i = trace_to_idx[tid]
-        n_rechecked[i] += 1
-        if int(gold) != audit_gold[tid]:
-            n_mismatches[i] += 1
+        idxs.append(trace_to_idx[tid])
+        mismatches.append(int(gold) != audit_gold[tid])
+        if look_by_tid is not None:
+            looks.append(look_by_tid[tid])
     if unknown:
         raise ValueError(
             "recheck labels refer to trace ids that are not in the audit labels: "
             f"{unknown[:5]!r}"
         )
+    idx_array = np.asarray(idxs, dtype=int)
+    mismatch_array = np.asarray(mismatches, dtype=bool)
+    look_result = np.asarray(looks, dtype=int) if look_by_tid is not None else None
+    return idx_array, look_result, mismatch_array
 
-    delta_audit = delta * (1.0 - share)
-    delta_recheck = delta * share
-    audit_alpha = simultaneous_alphas(m, delta_audit, simultaneous)
-    recheck_alpha = simultaneous_alphas(m, delta_recheck, simultaneous)
 
+def recheck_look_counts(
+    corpus: Corpus,
+    labels: pd.DataFrame,
+    recheck_labels: pd.DataFrame,
+    *,
+    looks: int,
+    look_array: np.ndarray,
+) -> RecheckLookCounts:
+    """Validate recheck labels and tabulate cumulative counts by look."""
+    if isinstance(looks, bool) or not isinstance(looks, (int, np.integer)):
+        raise ValueError("looks must be a whole number")
+    looks = int(looks)
+    if looks < 1:
+        raise ValueError("looks must be positive")
+    idxs, event_looks, mismatches = _recheck_events(
+        corpus, labels, recheck_labels, look_array
+    )
+    assert event_looks is not None
+    if len(event_looks) and (
+        int(event_looks.min()) < 1 or int(event_looks.max()) > looks
+    ):
+        raise ValueError(f"audit label looks must lie between 1 and {looks}")
+    m = len(corpus.keys)
+    exact_rechecked = np.zeros((looks, m), dtype=int)
+    exact_mismatches = np.zeros((looks, m), dtype=int)
+    for idx, look, mismatch in zip(idxs, event_looks, mismatches):
+        exact_rechecked[int(look) - 1, int(idx)] += 1
+        if mismatch:
+            exact_mismatches[int(look) - 1, int(idx)] += 1
+    return RecheckLookCounts(
+        n_rechecked=np.cumsum(exact_rechecked, axis=0).astype(int),
+        n_mismatches=np.cumsum(exact_mismatches, axis=0).astype(int),
+        total_rechecked=int(len(idxs)),
+        total_mismatches=int(mismatches.sum()),
+    )
+
+
+def recheck_bounds_from_counts(
+    counts: AuditCounts,
+    n_rechecked: np.ndarray,
+    n_mismatches: np.ndarray,
+    *,
+    audit_alpha: np.ndarray,
+    recheck_alpha: np.ndarray,
+) -> RecheckBounds:
+    """Apply label-error widening to audit counts with calibrated alphas."""
+    m = counts.m
     n_aud = counts.n.astype(int)
     x_aud = counts.x.astype(int)
     weights = counts.weights.astype(float)
@@ -466,7 +520,6 @@ def recheck_bounds(
         if n_i == 0:
             continue
         if int(n_rechecked[i]) == 0:
-            # No recheck evidence: audit label errors could be anywhere.
             max_mislabels[i] = n_i
             x_adjusted[i] = n_i
             upper[i] = 1.0
@@ -503,10 +556,49 @@ def recheck_bounds(
         base_upper=base_upper,
         audit_alpha=audit_alpha,
         recheck_alpha=recheck_alpha,
-        n_rechecked=n_rechecked,
-        n_mismatches=n_mismatches,
+        n_rechecked=n_rechecked.astype(int).copy(),
+        n_mismatches=n_mismatches.astype(int).copy(),
         max_mislabels=max_mislabels,
         x_adjusted=x_adjusted,
+    )
+
+
+def recheck_bounds(
+    corpus: Corpus,
+    counts: AuditCounts,
+    labels: pd.DataFrame,
+    recheck_labels: pd.DataFrame,
+    *,
+    delta: float,
+    simultaneous: str = "bonferroni",
+    share: float = 0.5,
+) -> RecheckBounds:
+    """Compute audit bounds adjusted for rechecked label errors.
+
+    ``labels`` are the original resolved audit labels and ``recheck_labels``
+    are the resolved labels from a fresh SRSWOR recheck of some of those
+    audited traces.  ``share`` is the fraction of ``delta`` spent on the
+    label-error bounds; the remaining ``1 - share`` is spent on the audit
+    sampling bounds.  Strata with no recheck labels cannot have their label
+    errors bounded and keep the vacuous upper bound 1.0.
+    """
+    if not 0.0 < delta < 1.0:
+        raise ValueError(f"delta must lie in (0, 1), got {delta}")
+    if not np.isfinite(share) or not 0.0 < float(share) < 1.0:
+        raise ValueError(f"recheck share must lie in (0, 1), got {share}")
+    share = float(share)
+    idxs, _, mismatches = _recheck_events(corpus, labels, recheck_labels)
+    m = counts.m
+    n_rechecked = np.bincount(idxs, minlength=m).astype(int)
+    n_mismatches = np.bincount(idxs[mismatches], minlength=m).astype(int)
+    audit_alpha = simultaneous_alphas(m, delta * (1.0 - share), simultaneous)
+    recheck_alpha = simultaneous_alphas(m, delta * share, simultaneous)
+    return recheck_bounds_from_counts(
+        counts,
+        n_rechecked,
+        n_mismatches,
+        audit_alpha=audit_alpha,
+        recheck_alpha=recheck_alpha,
     )
 
 
@@ -542,12 +634,15 @@ def recheck_block(
     *,
     delta: float,
     share: float,
+    n_mismatches: int | None = None,
 ) -> dict:
-    """Build the ``recheck`` block stored in a one-shot certificate."""
+    """Build the ``recheck`` block stored in a certificate."""
     return {
         "labels_digest": labels_digest(recheck_labels),
         "n_labels": int(len(recheck_labels)),
-        "n_mismatches": int(bounds.total_mismatches),
+        "n_mismatches": (
+            int(bounds.total_mismatches) if n_mismatches is None else int(n_mismatches)
+        ),
         "alpha_share": float(share),
         "delta_audit": float(delta * (1.0 - share)),
         "delta_recheck": float(delta * share),

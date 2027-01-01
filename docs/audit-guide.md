@@ -309,9 +309,10 @@ used once it stops. Judge screening works the same way: add `--judge-labels`
 to `design` and `certify`, and the guarantee covers the retained judge-clean
 pool.
 
-The pre-registration is part of the guarantee. Do not add looks after looking
-at labels, change the look assignments, or choose a later look's result over an
-earlier certifying one. `verify` checks both the labels digest and the look
+Recheck labels can also be passed to `--method sequential`; see "Rechecking
+audit labels" below. The pre-registration is part of the guarantee. Do not add
+looks after looking at labels, change the look assignments, or choose a later
+look's result over an earlier certifying one. `verify` checks both the labels digest and the look
 digest, so a changed assignment fails verification even when every label value
 is unchanged.
 
@@ -470,9 +471,10 @@ unseen remainder of each retained stratum at level `delta / |G*|`. The
 
 ### Rechecking audit labels
 
-The one-shot certified method assumes the resolved audit labels are gold. To
-bound how many of them could be wrong, draw a fresh blinded recheck sample from
-the audited traces and have a rater relabel it independently:
+The one-shot and sequential certified methods assume the resolved audit labels
+are gold. To bound how many of them could be wrong, draw a fresh blinded
+recheck sample from the audited traces and have a rater relabel it
+independently:
 
 ```
 assay recheck --design audit/main --labels audit/main/labels.csv \
@@ -513,17 +515,36 @@ but no recheck labels gets `u_s = n_s`, adjusted wrong count `n_s`, and upper
 bound `1.0`, plus a warning; rechecking at least one label in every audited
 stratum avoids that.
 
-Recheck is only supported for `--method certified` (one-shot). Two-stage,
-sequential, and plugin runs reject `--recheck-labels`. It composes with judge
-screening: pass `--judge-labels` to design, certify, and verify as usual, and
-draw the recheck from the judge-clean audit labels (the recheck design reads
-the original key, so pass the original design directory). The guarantee then
-rests on three assumptions: the recheck labels are correct gold labels, the
-audit labels were collected on a probability sample of each stratum, and the
-recheck sample was drawn independently of the audit labels. Hand-picking items
-to recheck, showing the rater the original labels, or drawing the recheck from
-a biased subset voids the bound. The certificate gains a `recheck` block, and
-its proof pack embeds `recheck_labels.csv`.
+Recheck is supported for `--method certified` (one-shot) and
+`--method sequential`. Two-stage and plugin runs reject `--recheck-labels`.
+
+For a sequential audit, use the same blinded recheck design. The recheck sheet
+and key carry no look column; at certification time each recheck trace maps
+back to its original audit label and that label's pre-registered look. At look
+`k`, the cumulative recheck labels whose original audit labels have
+`look <= k` bound mislabeled labels among the cumulative audit labels with
+`look <= k`, and the audit bound uses the resulting cumulative adjusted wrong
+counts. Each look splits `delta / K` into an audit side and a recheck side
+according to `--recheck-share`, calibrated simultaneously over strata, and the
+union bound covers both sides, all strata, and all looks. Pass `--looks` and
+`--recheck-labels` (and optionally `--recheck-share`) to `assay certify`. The
+top-level `recheck` counts describe the whole recheck file, while
+`recheck.strata`, the strata rows, and the `sequential.history` rows report
+cumulative counts through the stopping look. Recheck labels whose original
+audit labels have a later look than the stopping look are unused and produce a
+warning; at an early look a stratum with no cumulative recheck labels yet gets
+bound `1.0` and a warning, and can receive a finite bound at a later look.
+
+Recheck composes with judge screening: pass `--judge-labels` to design,
+certify, and verify as usual, and draw the recheck from the judge-clean audit
+labels (the recheck design reads the original key, so pass the original design
+directory). The guarantee then rests on three assumptions: the recheck labels
+are correct gold labels, the audit labels were collected on a probability
+sample of each stratum, and the recheck sample was drawn independently of the
+audit labels. Hand-picking items to recheck, showing the rater the original
+labels, or drawing the recheck from a biased subset voids the bound. The
+certificate gains a `recheck` block, and its proof pack embeds
+`recheck_labels.csv`.
 
 `--method plugin` on a single audit is available for exploratory looks at a
 dataset. It reports point estimates, sets `certified` to `null`, and carries
@@ -542,7 +563,8 @@ assay verify results/oneshot/certificate.json corpus.parquet \
 
 For a two-stage certificate add `--pilot-labels pilot/pilot_labels.csv`; for
 a judge-screened certificate add `--judge-labels judge.csv`; for a rechecked
-one-shot certificate add `--recheck-labels audit/recheck/labels.csv`. `verify`
+one-shot or sequential certificate add `--recheck-labels
+audit/recheck/labels.csv`. `verify`
 requires the recheck labels for a certificate with a `recheck` block, rejects
 recheck labels for a certificate without one or for an unsupported method, and
 exits non-zero if anything does not match. For a rechecked certificate the
@@ -574,10 +596,10 @@ The bound is only as good as the audit behind it. In particular:
   direction they happen to go. Two raters, adjudication, a reported kappa,
   and seeded check items reduce the risk and help you notice a problem;
   Assay does not model rater error away, and a seeded check is only as
-  informative as the seeds resemble the audit items. A one-shot recheck bounds
-  how many audit labels could be wrong, but only if the recheck sample is a
-  fresh independent probability sample within each audited stratum and the
-  recheck labels are themselves gold. Hand-picking suspicious items or
+  informative as the seeds resemble the audit items. A one-shot or sequential
+  recheck bounds how many audit labels could be wrong, but only if the recheck
+  sample is a fresh independent probability sample within each audited stratum
+  and the recheck labels are themselves gold. Hand-picking suspicious items or
   revealing the original labels to the recheck rater voids the bound.
 - **Changing the corpus.** Adding, removing, re-filtering, or re-scoring
   traces changes the pool the certificate is about. Certify the corpus you
